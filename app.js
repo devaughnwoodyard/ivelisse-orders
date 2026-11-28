@@ -1848,7 +1848,8 @@ async function setupPage(eventId) {
 
       <section class="card step"><h2><span class="n">8</span>after the event</h2>
         <button class="btn out" id="export" type="button">Export orders</button>
-        ${legacy ? `<button class="linkbtn" id="clearlegacy" type="button" style="margin-left:12px">Remove ${legacy} old photo link${legacy === 1 ? '' : 's'}</button>` : ''}</section>
+        ${legacy ? `<button class="linkbtn" id="clearlegacy" type="button" style="margin-left:12px">Remove ${legacy} old photo link${legacy === 1 ? '' : 's'}</button>` : ''}
+        <div class="delev">${delevHTML()}</div></section>
     </main>
     <div class="savebar"><span id="dirty">${dirty ? 'Unsaved changes' : 'All changes saved'}</span><button class="btn out" id="pov" type="button">Preview from Client's POV</button><button class="btn" id="save" type="button" ${dirty ? '' : 'disabled'}>Save</button></div>`;
     bind(); scrollTo(0, y);
@@ -1924,6 +1925,7 @@ async function setupPage(eventId) {
       try { const s = await getDoc(doc(db, 'events', eventId)); const id = await createEvent('', '', { id: eventId, ...s.data() }); dirty = false; sessionStorage.setItem('eb-fresh', id); location.hash = `#/admin/${encodeURIComponent(id)}`; }
       catch (err) { b.disabled = false; b.textContent = 'Reuse this event setup'; toast('Could not copy: ' + (err.code || err.message)); } };
     document.getElementById('export').onclick = async () => { try { await exportOrders(eventId, ev); } catch (err) { toast('Export failed: ' + (err.code || err.message)); } };
+    bindDelev();
     const cl = document.getElementById('clearlegacy');
     if (cl) cl.onclick = async () => { try { await updateDoc(doc(db, 'events', eventId), { photos: {} }); ev.photos = {}; toast('Old photo links removed'); render(); } catch (err) { toast('Could not remove: ' + (err.code || err.message)); } };
     document.getElementById('save').onclick = () => save(false);
@@ -1937,9 +1939,34 @@ async function setupPage(eventId) {
     if (!/^\d{4}$/.test(st.pin)) return 'The staff PIN needs 4 digits.';
     return tree.problem();
   };
+  // Delete a closed event and everything under it (orders, line, counter, branding, photos, PIN, staff sign-ins).
+  // The button shows once the event is saved as closed.
+  function delevHTML() {
+    return savedOpen ? '<p class="note">To delete this event, close it first (step 6).</p>'
+      : '<button class="btn out danger" id="delev" type="button">Delete this event</button><p class="note">Removes the event, its orders, staff sign-ins and photos for good. Export the orders first if you want a record.</p>';
+  }
+  function bindDelev() { const del = document.getElementById('delev'); if (del) del.onclick = () => deleteEvent(); }
+  function refreshDelev() { const box = document.querySelector('.delev'); if (box) { box.innerHTML = delevHTML(); bindDelev(); } }
+  let deleting = false;
+  async function deleteEvent() {
+    if (savedOpen || st.open) return toast('Close the event first (step 6).');
+    let snaps;
+    try { snaps = await Promise.all(['orders', 'public', 'private', 'staffSessions'].map(c => getDocs(collection(db, 'events', eventId, c)))); }
+    catch (err) { return toast("Couldn't reach the server. Try again when you're online."); }
+    const n = snaps[0].size, label = savedName || 'this event';
+    if (!(await confirmBox(`Delete "${label}" and its ${n} order${n === 1 ? '' : 's'}? This can't be undone.`, 'Delete event'))) return;
+    deleting = true; clearTimeout(autoTimer); dirty = false; status('Deleting…');
+    try {
+      const refs = snaps.flatMap(s => s.docs.map(d => d.ref));
+      for (let i = 0; i < refs.length; i += 400) { const b = writeBatch(db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
+      await deleteDoc(doc(db, 'events', eventId));
+      try { localStorage.removeItem('eb-staff-' + eventId); } catch (e) {}
+      location.hash = '#/admin'; toast(`Deleted "${label}"`);
+    } catch (err) { deleting = false; status(''); toast('Could not delete: ' + (err.code || err.message)); }
+  }
   async function save(quiet) {
     if (quiet === true) {} else quiet = false;
-    if (!dirty) return;
+    if (deleting || !dirty) return;
     if (saving) { if (quiet) { clearTimeout(autoTimer); autoTimer = setTimeout(() => save(true), 800); } return; }
     clearTimeout(autoTimer);
     const stop = m => { if (quiet) status('Not saved yet: ' + m); else toast(m); };
@@ -1965,6 +1992,7 @@ async function setupPage(eventId) {
       if (quiet) { // don't redraw while someone may be typing
         const h = document.querySelector('.evhead h1'); if (h && headChanged) h.textContent = savedName;
         const c = document.querySelector('.evhead .chip'); if (c && headChanged) { c.textContent = savedOpen ? 'Live now' : 'Closed'; c.classList.toggle('live', savedOpen); }
+        if (headChanged) refreshDelev();
       } else { render(); toast('Saved'); }
       status(dirty ? 'Saving soon…' : 'All changes saved');
     } catch (err) { stop('Could not save: ' + (err.code || err.message)); }

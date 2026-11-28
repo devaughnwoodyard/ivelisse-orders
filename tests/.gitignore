@@ -1,0 +1,8 @@
+node_modules/
+!fnmock/node_modules/
+out/
+fnmock/index.js
+*.log
+firebase-debug.log
+firestore-debug.log
+firestore.rules

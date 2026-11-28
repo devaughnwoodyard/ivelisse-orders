@@ -1,0 +1,42 @@
+// Deleting an event from setup.
+import { serve, ctx, page, seed, BASE, TT, PR, PIN, MGR, closeAll, sleep, ok, step, setArea, summary, adb, until, orders, phoneOrder, ENGINE } from './lib.mjs';
+await serve(); await seed(); const errs = [];
+const txt = p => p.locator('#app').innerText().catch(() => '');
+const DESK = { viewport: { width: 1280, height: 900 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 };
+const IPAD = { viewport: { width: 1180, height: 820 }, isMobile: false, hasTouch: true, deviceScaleFactor: 1 };
+const EV = 'del-me';
+await adb.doc('events/' + EV).set({ name: 'Delete Me', date: '2026-12-03', open: true, engravers: ['Steph'], items: { gold: true }, hidden: {} });
+await adb.doc(`events/${EV}/private/access`).set({ pin: PIN });
+await adb.doc(`events/${EV}/public/branding`).set({ tc: 'data:image/png;base64,AAAA' });
+await adb.doc(`events/${EV}/public/photo_gold`).set({ data: 'data:image/png;base64,AAAA' });
+for (const n of ['D1', 'D2', 'D3']) await phoneOrder(EV, n);
+const ttBefore = (await orders(TT)).length, prBefore = (await orders(PR)).length;
+setArea(`delete event [${ENGINE}]`);
+await step('del', async () => {
+  // an iPad with this event's board open
+  const ic = await ctx(IPAD); const b = await page(ic, errs);
+  await b.goto(BASE + '#/'); await b.waitForSelector('.evpick a'); await b.click(`.evpick a[href="#/staff/${EV}"]`); await b.fill('#pin', PIN); await b.waitForSelector('[data-nm]'); await b.click('[data-nm="Steph"]'); await b.waitForSelector('.lanes');
+  const p = await page(await ctx(DESK), errs);
+  await p.goto(BASE + '#/'); await p.waitForFunction(() => window.__mgr); await p.evaluate(e => window.__mgr(e), MGR);
+  await p.goto(BASE + '#/admin/' + EV); await p.reload(); await p.waitForFunction(i => (document.querySelector('.glink .gurl')?.getAttribute('href') || '').endsWith('#/e/' + i), EV, { timeout: 20000 });
+  ok('open event: no Delete button, says to close it first', !(await p.locator('#delev').count()) && /close it first/i.test(await p.locator('.delev').innerText()));
+  await p.click('[data-open="0"]'); await until(async () => /All changes saved/.test(await p.locator('#dirty').innerText()), 8000);
+  ok('closed event: Delete this event appears', await until(() => p.locator('#delev').count(), 5000));
+  await p.click('#delev'); await p.waitForSelector('dialog.confirm[open]');
+  ok('asks first, naming the event and its 3 orders', /Delete "Delete Me" and its 3 orders\? This can't be undone/.test(await p.locator('dialog.confirm').innerText()), await p.locator('dialog.confirm').innerText());
+  await p.click('dialog.confirm [data-back]'); await sleep(800);
+  ok('Back deletes nothing', (await adb.doc('events/' + EV).get()).exists && (await orders(EV)).length === 3);
+  await p.click('#delev'); await p.click('dialog.confirm [data-ok]');
+  ok('Delete removes the event and returns to the event list', await until(async () => !(await adb.doc('events/' + EV).get()).exists && p.url().endsWith('#/admin'), 10000), p.url());
+  const left = await Promise.all(['orders', 'public', 'private', 'staffSessions'].map(async c => (await adb.collection(`events/${EV}/${c}`).get()).size));
+  ok('…and everything under it: orders, line, counter, branding, photos, PIN, staff sign-ins', left.every(n => n === 0), JSON.stringify(left));
+  ok('…the list no longer shows it', await until(async () => !/Delete Me/.test(await txt(p)), 8000));
+  ok('other events untouched', (await orders(TT)).length === ttBefore && (await orders(PR)).length === prBefore && (await adb.doc('events/' + TT).get()).exists && (await adb.doc('events/' + PR).get()).exists);
+  const g = await page(await ctx(), errs); await g.goto(BASE + '#/e/' + EV);
+  ok('a guest opening its old link sees "event not found"', await until(async () => /event not\s+found/i.test(await txt(g)), 10000), (await txt(g)).slice(0, 100));
+  ok('the iPad that had its board open leaves the board (no stuck or broken board)', await until(async () => !(await b.locator('.lanes').count()), 15000), b.url() + ' ' + (await txt(b)).slice(0, 100));
+  ok('…and lands somewhere sensible', /Events|no event|PIN|closed|not found/i.test(await txt(b)), (await txt(b)).slice(0, 120));
+});
+const realErrs = errs.filter(e => !/Beacon API|Blocked by Web Inspector|Could not reach Cloud Firestore|offline|unavailable|ERR_|network|Failed to fetch|access control|permission/i.test(e));
+ok(`no script errors [${ENGINE}]`, realErrs.length === 0, realErrs.slice(0, 4).join(' || '));
+summary(); await closeAll(); process.exit(0);

@@ -1,0 +1,18 @@
+{
+  "name": "ivelisse-orders-tests",
+  "private": true,
+  "description": "End-to-end tests for Ivelisse Orders against a private local copy of the database (Firebase emulator). Never touches the live site, live orders or Twilio.",
+  "scripts": {
+    "test": "cp ../firestore.rules . && firebase emulators:exec --only auth,firestore --project ivelisse-board \"node run.mjs\"",
+    "test:full": "cp ../firestore.rules . && firebase emulators:exec --only auth,firestore --project ivelisse-board \"node run.mjs --full\"",
+    "suites": "cp ../firestore.rules . && firebase emulators:exec --only auth,firestore --project ivelisse-board \"node run.mjs $SUITES\""
+  },
+  "devDependencies": {
+    "firebase": "10.12.2",
+    "firebase-admin": "^12.7.0",
+    "firebase-tools": "^15.0.0",
+    "playwright": "^1.65.0",
+    "qrcode-generator": "^2.0.4",
+    "sortablejs": "^1.15.0"
+  }
+}
