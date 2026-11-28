@@ -68,7 +68,8 @@ service cloud.firestore {
       // and the event's branding images (managers only).
       match /public/{docId} {
         allow read: if true;
-        allow write: if isStaff() || (docId == 'queue' && canWork());
+        // The board keeps the public line and the order-number counter.
+        allow write: if isStaff() || ((docId == 'queue' || docId == 'counter') && canWork());
         // A guest may add only their own new order to the bottom of the line, in the same batch that creates it.
         allow create, update: if docId == 'queue' && request.auth != null
           && request.resource.data.keys().hasOnly(['ids', 'updatedAt'])
@@ -94,8 +95,13 @@ service cloud.firestore {
         // Guests read only their own order; staff read everything at their event.
         allow read: if canWork()
           || (request.auth != null && resource.data.uid == request.auth.uid);
-        // Staff move cards; only managers (and the demo) delete them.
-        allow update: if canWork();
+        // Staff move cards; only managers (and the demo) delete them. A move that changes the status must say which
+        // status it moved the card from, and that has to still be true: an iPad that was offline can't undo a newer
+        // move made on another iPad (the board shows the card where it really is).
+        // (Updates without a new move id, like numbering or an older copy of the app, are allowed as before.)
+        allow update: if canWork()
+          && (request.resource.data.get('mv', null) == resource.data.get('mv', null)
+              || request.resource.data.get('from', null) == resource.data.status);
         allow delete: if isStaff() || isDemo();
       }
     }

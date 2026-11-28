@@ -1,8 +1,8 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  initializeFirestore, persistentLocalCache, persistentSingleTabManager, memoryLocalCache,
-  doc, collection, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, serverTimestamp, writeBatch, arrayUnion, getDocFromServer, Timestamp, deleteDoc
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, memoryLocalCache, disableNetwork, enableNetwork,
+  doc, collection, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, serverTimestamp, writeBatch, arrayUnion, getDocFromServer, Timestamp, deleteDoc, runTransaction
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
@@ -10,13 +10,54 @@ const fb = initializeApp(firebaseConfig);
 const auth = getAuth(fb);
 // Staff pages (board/admin) keep an offline cache owned by this tab so moves survive Wi-Fi drops.
 // Guest pages use an in-memory cache: a direct live connection with no cross-tab relay, so updates land in about a second.
-const staffView = /^#\/(board|admin)/.test(location.hash);
+// Guest pages are the order form (#/e), status page (#/o) and the general link (#/go); everything else is staff
+// (Events home, PIN, board, setup), which is also how the home-screen app opens.
+const staffView = !/^#\/(e|o|go)(\/|$)/.test(location.hash);
 const db = initializeFirestore(fb, {
   // Long-polling instead of a streaming connection: venue Wi-Fi, proxies and some phone/browser filters
   // buffer streams, which delays live updates by many seconds.
   experimentalForceLongPolling: true,
-  localCache: staffView ? persistentLocalCache({ tabManager: persistentSingleTabManager({ forceOwnership: true }) }) : memoryLocalCache()
+  localCache: staffView ? persistentLocalCache({ tabManager: persistentMultipleTabManager() }) : memoryLocalCache()
 });
+
+// ---------- weak signal ----------
+// Venue Wi-Fi often stays "connected" while nothing gets through. Reads that should be quick get a time limit,
+// and when one runs out (or the phone says it's back online) the connection is restarted instead of waiting
+// out the SDK's slow retry.
+const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'timeout' })), ms))]);
+let kicking = null, lastKick = 0, lastLive = 0;
+// Restart at most once every 45 s on its own (a busy server answers slowly; restarting more often cuts off saves).
+function kickNetwork(force = false) {
+  if (kicking || (!force && Date.now() - lastKick < 45000)) return kicking;
+  lastKick = Date.now();
+  kicking = disableNetwork(db).then(() => enableNetwork(db)).catch(() => {}).finally(() => { kicking = null; });
+  return kicking;
+}
+addEventListener('online', () => kickNetwork(true));
+// A real round trip to the server: a tiny record no page listens to (a listened-to record answers from the phone's copy).
+// First-load reads on a lossy connection: one dropped request shouldn't mean "can't connect". Try up to 3 times.
+async function retry(fn, n = 3) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) { if (i >= n - 1 || e.code === 'permission-denied' || e.code === 'not-found') throw e; await new Promise(r => setTimeout(r, 600 * (i + 1))); }
+  }
+}
+const ping = (ms = 8000) => timeout(getDocFromServer(doc(db, 'config', 'ping')), ms);
+// Something just arrived from the server: the connection is alive.
+const heardServer = s => { if (s && !s.metadata.fromCache) lastLive = Date.now(); };
+// Dead-air watch for a page: every 10 s, unless the server was heard from in the last 15 s, check with a ping.
+// Two misses in a row (not counting misses caused by a restart) = weak signal: tell the page, restart the connection.
+function signalWatch(onChange) {
+  let fails = 0, stalled = false;
+  const set = v => { if (stalled !== v) { stalled = v; onChange(v); } };
+  timers.push(setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() - lastLive < 15000) { fails = 0; return set(false); }
+    const started = Date.now();
+    try { await ping(); lastLive = Date.now(); fails = 0; set(false); }
+    catch (e) { if (lastKick >= started - 5000) return; if (++fails >= 2) { set(true); kickNetwork(); } }
+  }, 10000));
+}
 
 // ---------- catalog ----------
 // One shared catalog in /config/catalog: categories → pieces → option groups → choices.
@@ -47,9 +88,12 @@ function relabel(cat) {
     if (g.id === 'color' && g.label === 'Leather') g.label = 'Color';
   })));
 }
+// The built-in menu above is only a fallback for a brand-new database. If the saved menu can't be read
+// (no signal), loading fails and the page offers Try again, instead of showing guests the wrong menu.
 function loadCatalog(force = false) {
-  if (!catLoading || force) catLoading = getDoc(doc(db, 'config', 'catalog'))
-    .then(s => { const c = s.exists() && s.data().categories; if (Array.isArray(c)) { CAT = { categories: c }; relabel(CAT); }  }).catch(() => {});
+  if (!catLoading || force) catLoading = retry(() => getDoc(doc(db, 'config', 'catalog')))
+    .then(s => { const c = s.exists() && s.data().categories; if (Array.isArray(c)) { CAT = { categories: c }; relabel(CAT); } })
+    .catch(e => { catLoading = null; throw e; });
   return catLoading;
 }
 const FONTS = { script: 'Script', serif: 'Print' };
@@ -180,12 +224,45 @@ function describe(ev, o) {
 }
 const myOrdersKey = id => 'eb-mine-' + id;
 function myOrders(eventId) { try { return JSON.parse(localStorage.getItem(myOrdersKey(eventId)) || '[]'); } catch (e) { return []; } }
+function patchMine(eventId, id, patch) { try { const a = myOrders(eventId).map(x => x.id === id ? { ...x, ...patch } : x); localStorage.setItem(myOrdersKey(eventId), JSON.stringify(a)); } catch (e) {} }
+const mineEntry = (eventId, id) => myOrders(eventId).find(x => x.id === id) || null;
+// One batch: create the order and add it to the bottom of the public line, so the guest's
+// "pieces ahead" count works even when no board is open. Resolves once the server has it.
+const sending = new Set();
+function sendOrder(eventId, id, data) {
+  const key = eventId + '/' + id; if (sending.has(key)) return; sending.add(key);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'events', eventId, 'orders', id), data);
+  batch.set(doc(db, 'events', eventId, 'public', 'queue'), { ids: arrayUnion(id), updatedAt: serverTimestamp() }, { merge: true });
+  batch.commit().then(() => patchMine(eventId, id, { pending: null, failed: null }))
+    .catch(e => patchMine(eventId, id, { pending: null, failed: e.code || 'failed' }))
+    .finally(() => { sending.delete(key); window.dispatchEvent(new CustomEvent('orderstate', { detail: { eventId, id } })); });
+}
+// Orders that never reached the server (Safari closed before signal came back): check, then send again.
+async function flushPending(eventId) {
+  const list = myOrders(eventId).filter(x => x.pending); if (!list.length) return;
+  try { await ensureGuest(); } catch (e) { return; }
+  for (const o of list) {
+    if (sending.has(eventId + '/' + o.id)) continue;
+    try { const s = await timeout(getDocFromServer(doc(db, 'events', eventId, 'orders', o.id)), 8000); if (s.exists()) { patchMine(eventId, o.id, { pending: null }); continue; } }
+    catch (e) { if (e.code !== 'permission-denied') continue; } // no answer: try next time. permission-denied: it isn't there yet
+    sendOrder(eventId, o.id, { ...o.pending, uid: user.uid, createdAt: serverTimestamp() });
+  }
+}
 function rememberOrder(eventId, o) { try { const a = myOrders(eventId).filter(x => x.id !== o.id); a.unshift(o); localStorage.setItem(myOrdersKey(eventId), JSON.stringify(a.slice(0, 8))); } catch (e) {} }
 
 // ---------- auth ----------
 let user = null;
 const authReady = new Promise(res => { let first = true; onAuthStateChanged(auth, u => { user = u; if (first) { first = false; res(); } }); });
-async function ensureGuest() { await authReady; if (!user) { const c = await signInAnonymously(auth); user = c.user; } return user; }
+// Anonymous sign-in for guests and staff devices. On a lossy connection one try can fail: retry a few times.
+async function ensureGuest() {
+  await authReady;
+  for (let i = 0; !user; i++) {
+    try { const c = await signInAnonymously(auth); user = c.user; }
+    catch (e) { if (i >= 2 || e.code !== 'auth/network-request-failed') throw e; await new Promise(r => setTimeout(r, 800 * (i + 1))); }
+  }
+  return user;
+}
 async function isStaff() {
   await authReady;
   if (!user || user.isAnonymous || !user.email) return false;
@@ -274,11 +351,14 @@ async function staffSignIn(eventId, step) {
 
   if (!eventId) {
     let live = [];
-    try { live = openEvents(await listEvents()); } catch (e) {}
+    let failed = false;
+    try { live = openEvents(await listEvents()); } catch (e) { failed = true; }
     $app.innerHTML = `<div class="page">${head}<main class="content">${crumbs([['Events']])}
       ${live.length ? `<div class="evpick tall ${smart(live.length)}">${live.map(e => `<a href="#/staff/${encodeURIComponent(e.id)}"><b>${esc(e.name)}</b><small>${esc(fmtDate(e.date))}</small></a>`).join('')}</div>`
+        : failed || !navigator.onLine ? `<div class="rule"></div><h1>can't <em>connect</em></h1><p class="note">Check the Wi-Fi, then try again.</p><button class="btn" id="retry" type="button">Try again</button>`
         : `<div class="rule"></div><h1>no event is <em>open</em></h1>`}
       </main><div class="bar stack">${setupLink}</div></div>`;
+    const r = document.getElementById('retry'); if (r) r.onclick = () => { kickNetwork(true); route(); };
     return;
   }
 
@@ -317,14 +397,21 @@ async function staffSignIn(eventId, step) {
       p.oninput = () => { st.pin = p.value.replace(/\D/g, '').slice(0, 4); p.value = st.pin; st.err = ''; document.getElementById('go').disabled = st.pin.length !== 4; if (st.pin.length === 4) go(); };
       document.getElementById('go').onclick = go;
     };
+    let tries = 0;
     const go = async () => {
       if (st.busy) return; st.busy = true; render();
+      const mine = ++tries, here = location.hash;
+      // Weak signal: say so after 6 s; after 25 s let them try again (the first try can still land and sign them in).
+      const t1 = setTimeout(() => { if (mine === tries && st.busy) { st.err = 'Weak signal. Still checking…'; document.querySelector('.err').textContent = st.err; } }, 6000);
+      const t2 = setTimeout(() => { if (mine === tries && st.busy) { st.busy = false; st.err = "Couldn't reach the server. Move closer to the Wi-Fi and try again."; render(); kickNetwork(true); } }, 25000);
       try {
         await ensureGuest();
         await setDoc(doc(db, 'events', eventId, 'staffSessions', user.uid), { pin: st.pin, at: serverTimestamp() });
+        clearTimeout(t1); clearTimeout(t2);
+        if (location.hash !== here) return;
         try { sessionStorage.setItem(pinKey, '1'); } catch (x) {}
         location.hash = `#/staff/${encodeURIComponent(eventId)}/who`;
-      } catch (e) { st.busy = false; st.pin = ''; st.err = e.code === 'permission-denied' ? "That PIN doesn't match." : 'Could not sign in: ' + (e.code || e.message); render(); }
+      } catch (e) { clearTimeout(t1); clearTimeout(t2); if (mine !== tries) return; st.busy = false; st.pin = ''; st.err = e.code === 'permission-denied' ? "That PIN doesn't match." : "Couldn't sign in: no signal. Try again when you're on Wi-Fi."; render(); }
     };
     render();
     return;
@@ -378,11 +465,15 @@ async function route() {
   cleanup();
   const seq = ++routeSeq; routesRunning++;
   // Still on "Loading…" after 12 seconds: say so, with a way to retry.
-  const slow = setTimeout(() => { if (seq === routeSeq && /^Loading/.test($app.textContent.trim())) loadFailed(new Error('timeout')); }, 12000);
+  // Still loading: say the signal is weak (6 s), then offer Try again (20 s), while it keeps loading underneath.
+  // Only a real error (no connection at all) shows "can't connect".
+  const stillLoading = () => seq === routeSeq && /^Loading/.test($app.textContent.trim());
+  const slow = setTimeout(() => { if (stillLoading()) { const n = $app.querySelector('.note'); if (n) n.insertAdjacentHTML('afterend', '<p class="note slownote" style="padding:0 40px">Weak signal. Still loading…</p>'); } }, 6000);
+  const slow2 = setTimeout(() => { if (stillLoading() && !$app.querySelector('#retry')) { const n = $app.querySelector('.slownote') || $app.querySelector('.note'); if (!n) return; n.insertAdjacentHTML('afterend', '<p style="padding:12px 40px"><button class="btn out" id="retry" type="button">Try again</button></p>'); const b = document.getElementById('retry'); if (b) b.onclick = () => { kickNetwork(true); route(); }; } }, 20000);
   try { await openView(); }
   catch (e) { if (seq === routeSeq) loadFailed(e); }
   finally {
-    clearTimeout(slow); routesRunning--;
+    clearTimeout(slow); clearTimeout(slow2); routesRunning--;
     // This page finished loading after a newer one was already on screen, so it just drew over it: redraw the newer one.
     // (If the newer page is still loading, it will draw last anyway.)
     if (seq !== routeSeq && !routesRunning) route();
@@ -391,7 +482,9 @@ async function route() {
 async function openView() {
   const [view, a, b] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   window.scrollTo(0, 0);
-  await loadCatalog();
+  // The status page works without the menu (orders carry their own labels), so a reopened page with no signal
+  // can still show a guest's unsent order.
+  if (view === 'o') await loadCatalog().catch(() => {}); else await loadCatalog();
   if (view === 'go') return goToCurrent();
   if (view === 'e' && a) return guestForm(a);
   if (view === 'o' && a && b) return statusPage(a, b);
@@ -408,14 +501,17 @@ async function guestForm(eventId) {
   setPhotoEvent(eventId);
   $app.innerHTML = `<div class="page"><p class="note" style="padding:40px">Loading…</p></div>`;
   if (povOn(eventId)) setupPill(eventId);
-  await ensureGuest();
+  // Sign-in, the event and its branding load side by side (on a slow connection one after another adds up).
+  let guestP = ensureGuest(); guestP.catch(() => {});
+  const brandP = getDoc(brandRef(eventId)).catch(() => null);
   let ev = null;
   // No signal throws here, and the page shows "can't connect" with Try again instead of "event not found".
-  { const s = await getDoc(doc(db, 'events', eventId)); ev = s.exists() ? s.data() : null; }
+  { const s = await retry(() => getDoc(doc(db, 'events', eventId))); ev = s.exists() ? s.data() : null; }
   applyTheme(ev);
+  flushPending(eventId);
   const head = () => `<header class="band gband">${IG}${brandCorners(brand)}${brandTop(brand)}<div class="ev">${esc(ev?.name || '')}${ev?.date ? ' · ' + esc(fmtDate(ev.date)) : ''}</div>${WAVE(390)}</header>`;
   if (!ev) { $app.innerHTML = `<div class="page"><main class="content"><h1>event not <em>found</em></h1><p class="note">Check the QR code or ask the engraver.</p></main></div>`; return; }
-  let brand = {}; try { const b = await getDoc(brandRef(eventId)); brand = b.exists() ? b.data() : {}; } catch (e) {}
+  let brand = {}; { const b = await brandP; brand = b && b.exists() ? b.data() : {}; }
   const mine = myOrders(eventId);
   if (ev.open === false) { $app.innerHTML = `<div class="page">${head(false)}<main class="content"><h1>orders are <em>closed</em></h1><p class="note">Thanks for stopping by. Items already ordered are still being finished.</p>${mineHTML()}${brandBottom(brand)}</main></div>`; return; }
 
@@ -509,9 +605,13 @@ async function guestForm(eventId) {
     const phone = normPhone(st.phone);
     if (phone === null) { document.getElementById('err').textContent = "That number doesn't look right. Texts go to US numbers only: use 10 digits, or leave it blank."; document.getElementById('ph')?.focus(); return; }
     const it = curItem();
+    if (st.sending) return;
+    st.sending = true; render();
     // Re-check the event is still taking orders and the piece and choices are still offered.
+    // On weak signal this gives up after 2.5 s and sends anyway (the database refuses a closed event).
     try {
-      const s = await getDoc(doc(db, 'events', eventId)); const fresh = s.exists() ? s.data() : null;
+      const s = await timeout(getDoc(doc(db, 'events', eventId)), 2500); const fresh = s.exists() ? s.data() : null;
+      if (fresh && (fresh.open === false || !offered(fresh, it.id) || groupsFor(fresh, it).some(g => !choicesFor(fresh, it, g).some(c => c.id === st.opts[g.id])))) { st.sending = false; render(); }
       if (fresh && fresh.open === false) { document.getElementById('err').textContent = 'Orders just closed for this event.'; return; }
       if (fresh && (!offered(fresh, it.id) || groupsFor(fresh, it).some(g => !choicesFor(fresh, it, g).some(c => c.id === st.opts[g.id])))) {
         document.getElementById('err').textContent = 'That just sold out. Pick another and your name will carry over.';
@@ -520,20 +620,20 @@ async function guestForm(eventId) {
         if (curItem()) setItem(st.item); else if (curCat()) setItem(curCat().items[0].id); else st.item = null;
         st.step = 1; setTimeout(render, 1600); return;
       }
-    } catch (e) { /* offline: the order still queues locally */ }
-    st.sending = true; render();
+    } catch (e) { /* weak or no signal: the order still queues on the phone */ }
+    let u; try { u = await guestP; } catch (e) {
+      // The background sign-in failed earlier (bad signal): try it again now.
+      try { guestP = ensureGuest(); u = await guestP; } catch (x) { st.sending = false; render(); document.getElementById('err').textContent = 'No signal right now. Move to better signal and tap Send again.'; return; }
+    }
     // The order id is fixed for this form visit, so a retry overwrites the same order instead of creating a second one.
     const ref = doc(db, 'events', eventId, 'orders', submitKey);
     // Labels are copied onto the order so the board and exports still read right if the catalog is renamed later.
     const labels = { piece: it.label, opts: groupsFor(ev, it).map(g => ({ g: g.label, c: g.choices.find(c => c.id === st.opts[g.id])?.label || st.opts[g.id], id: st.opts[g.id] })) };
-    const data = { uid: user.uid, service: allPieces().find(p => p.it.id === it.id)?.cat.id || st.cat, item: it.id, opts: { ...st.opts }, labels, font: st.font, name, status: 'queue', engraver: null, createdAt: serverTimestamp(), clientAt: Date.now(), ...(phone ? { phone, textOptIn: true, optInAt: Date.now() } : {}) };
-    // One batch: create the order and add it to the bottom of the public line, so the guest's
-    // "pieces ahead" count works even when no board is open.
-    const batch = writeBatch(db);
-    batch.set(ref, data);
-    batch.set(doc(db, 'events', eventId, 'public', 'queue'), { ids: arrayUnion(ref.id), updatedAt: serverTimestamp() }, { merge: true });
-    batch.commit().catch(() => setDoc(ref, data).catch(e => toast('Could not send: ' + (e.code || e.message))));
-    rememberOrder(eventId, { id: ref.id, name });
+    const data = { uid: u.uid, service: allPieces().find(p => p.it.id === it.id)?.cat.id || st.cat, item: it.id, opts: { ...st.opts }, labels, font: st.font, name, status: 'queue', engraver: null, createdAt: serverTimestamp(), clientAt: Date.now(), ...(phone ? { phone, textOptIn: true, optInAt: Date.now() } : {}) };
+    // A copy stays on the phone until the server has the order, so closing Safari on bad signal doesn't lose it.
+    const { createdAt, ...keep } = data;
+    rememberOrder(eventId, { id: ref.id, name, pending: keep });
+    sendOrder(eventId, ref.id, data);
     location.hash = `#/o/${encodeURIComponent(eventId)}/${ref.id}`;
   }
   // A photo arriving mid-typing only swaps the preview, so the name field keeps focus.
@@ -546,8 +646,9 @@ async function statusPage(eventId, orderId) {
   setPhotoEvent(eventId);
   $app.innerHTML = `<div class="page"><p class="note" style="padding:40px">Loading…</p></div>`;
   if (povOn(eventId)) setupPill(eventId);
-  await ensureGuest();
-  let ev = null, order = null, queue = null, connected = true, lastSig = '', brand = {};
+  try { await ensureGuest(); } catch (e) { if (!mineEntry(eventId, orderId)) throw e; }
+  let ev = null, order = null, queue = null, connected = true, lastSig = '', brand = {}, unsent = false, stalled = false;
+  const openedAt = Date.now();
   // Don't hold the page on the event details; the order itself is what the guest is waiting for.
   getDoc(doc(db, 'events', eventId)).then(s => { ev = s.exists() ? s.data() : null; applyTheme(ev); render(); }).catch(() => {});
   getDoc(brandRef(eventId)).then(s => { brand = s.exists() ? s.data() : {}; render(); }).catch(() => {});
@@ -558,6 +659,24 @@ async function statusPage(eventId, orderId) {
 
   function aheadText(n) { return n === 0 ? "you're next" : `${n} ${n === 1 ? 'item' : 'items'} ahead of yours`; }
   function render() {
+    const mineO = mineEntry(eventId, orderId);
+    // The order never reached the server: say so plainly, with what happens next.
+    if (mineO?.failed && !(order && !unsent)) {
+      const closed = ev && ev.open === false;
+      $app.innerHTML = `<div class="page"><header class="band">${IG}${LOGO}<div class="ev">your order</div>${WAVE(390)}</header><main class="content"><h1>your order <em>didn't go through</em></h1>
+        <p class="note">${closed ? 'Orders closed for this event before your phone could send it.' : 'Your phone couldn\'t send it.'} Please ask at the engraving table${closed ? '' : ', or try again'}.</p>
+        ${closed ? '' : `<a class="btn" href="#/e/${encodeURIComponent(eventId)}">Try again</a>`}</main></div>`; return;
+    }
+    // Sent with no signal (still on this phone only), or this page was reopened before it got through.
+    if ((!order || unsent) && mineO?.pending) {
+      const p = { ...mineO.pending, id: orderId };
+      $app.innerHTML = `<div class="page"><header class="band">${IG}${LOGO}<div class="ev">your order</div>${WAVE(390)}</header><main class="content">
+        <div class="eyebrow">waiting for signal</div><h1>not sent <em>yet</em></h1>
+        <p class="note">Your order is saved on this phone and sends as soon as you have signal. Keep this page open, or come back to it.</p>
+        <div class="proof mydetails"><dl class="rows"><div><dt>Name</dt><dd><b style="font-size:1.125rem">${esc(p.name)}</b></dd></div><div><dt>Item</dt><dd>${esc(pieceLabel(p))}</dd></div>
+          ${choiceLabels(p).map(x => `<div><dt>${esc(x.g)}</dt><dd>${esc(x.c)}</dd></div>`).join('')}</dl></div>
+        <div class="live off"><i aria-hidden="true"></i>Not sent yet • waiting for signal</div></main></div>`; return;
+    }
     if (!order) { $app.innerHTML = `<div class="page"><header class="band">${IG}${LOGO}<div class="ev">your order</div>${WAVE(390)}</header><main class="content"><h1>looking for your <em>order</em></h1><p class="note">If this doesn't change in a few seconds, it may have been placed on a different phone. Ask at the engraving table with your name.</p><a class="btn out" href="#/e/${encodeURIComponent(eventId)}">Back to the form</a></main></div>`; return; }
     const s = order.status === 'removed' ? 'picked' : order.status, pos = queue ? queue.indexOf(orderId) : -1;
     const sig = s + '|' + pos + '|' + (order.engraver || '');
@@ -565,7 +684,8 @@ async function statusPage(eventId, orderId) {
     const curIdx = { queue: 0, progress: 1, done: 2, picked: 2 }[s] ?? 0;
     const miles = `<ol class="miles">${steps.map((t, i) => `<li class="${i < curIdx || s === 'picked' ? 'dn' : ''}" ${i === curIdx && s !== 'picked' ? 'aria-current="step"' : ''}><b aria-hidden="true"></b>${t}</li>`).join('')}</ol>`;
     const item = `<div class="mini ${ev?.preview === false ? 'nopic' : ''}">${ev?.preview === false ? '' : `<span class="ph">${previewHTML(ev, order)}</span>`}<div><div class="nm">${esc(order.name)}</div><div class="ds">${esc(describe(ev, order, true))}<br>${esc((FONTS[order.font] || '').toLowerCase())}</div></div></div>`;
-    const live = `<div class="live ${connected ? '' : 'off'}"><i aria-hidden="true"></i>${connected ? 'Live • updates on its own' : 'Reconnecting… your order is safe'}</div>`;
+    const ok = connected && !stalled;
+    const live = `<div class="live ${ok ? '' : 'off'}"><i aria-hidden="true"></i>${ok ? 'Live • updates on its own' : 'Weak signal • reconnecting…'}</div>`;
     const save = `<div class="save"><span>Copy link to save for later, or share with another person so they can order too!</span><button class="linkbtn" id="copy" type="button">Copy link</button></div>`;
     let html;
     if (s === 'done' || s === 'picked') {
@@ -605,8 +725,12 @@ async function statusPage(eventId, orderId) {
   const listen = () => {
     if (stopOrder) stopOrder(); clearTimeout(relisten);
     stopOrder = onSnapshot(doc(db, 'events', eventId, 'orders', orderId), { includeMetadataChanges: true }, s => {
-      if (!s.metadata.fromCache) listenFails = 0;
-      connected = !s.metadata.fromCache; order = s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null; render();
+      heardServer(s); if (!s.metadata.fromCache) listenFails = 0;
+      // The first answer on opening comes from the phone's copy: don't flash "weak signal" in the first 3 s.
+      connected = !s.metadata.fromCache || (Date.now() - openedAt < 3000 && connected); order = s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null;
+      unsent = s.exists() && s.metadata.hasPendingWrites && !!mineEntry(eventId, orderId)?.pending;
+      if (s.exists() && !s.metadata.hasPendingWrites && !s.metadata.fromCache) patchMine(eventId, orderId, { pending: null });
+      render();
     }, e => {
       if (notMine(e)) return;
       render();
@@ -620,19 +744,28 @@ async function statusPage(eventId, orderId) {
   // Only trust the line once it comes from the server. Right after submitting, the phone's own pending
   // write makes the line look like it holds just this order, which would wrongly say "you're next".
   unsubs.push(onSnapshot(doc(db, 'events', eventId, 'public', 'queue'), { includeMetadataChanges: true }, s => {
-    if (s.metadata.hasPendingWrites || s.metadata.fromCache) return;
+    heardServer(s); if (s.metadata.hasPendingWrites || s.metadata.fromCache) return;
     queue = s.exists() ? (s.data().ids || []) : []; render();
   }, () => {}));
   // Phones pause live connections in the background; re-check straight from the server when the page
   // comes back on screen and every 15s until the piece is ready, so the status can't get stuck.
+  // A check that gets no answer in 8 s means the signal is dead even if the phone says it's connected:
+  // show it, and restart the connection so updates resume the moment signal is back.
   async function refresh(full = true) {
     try {
-      const q = await getDocFromServer(doc(db, 'events', eventId, 'public', 'queue')).catch(() => null);
-      if (q) queue = q.exists() ? (q.data().ids || []) : [];
-      if (full || !order) { const o = await getDocFromServer(doc(db, 'events', eventId, 'orders', orderId)); if (o.exists()) order = o.data({ serverTimestamps: 'estimate' }); }
+      const q = await timeout(getDocFromServer(doc(db, 'events', eventId, 'public', 'queue')), 8000);
+      queue = q.exists() ? (q.data().ids || []) : [];
+      if (full || !order || unsent) {
+        try { const o = await timeout(getDocFromServer(doc(db, 'events', eventId, 'orders', orderId)), 8000); if (o.exists()) { order = o.data({ serverTimestamps: 'estimate' }); unsent = false; patchMine(eventId, orderId, { pending: null }); } }
+        catch (e) { if (e.code === 'timeout') throw e; if (mineEntry(eventId, orderId)?.pending) flushPending(eventId); else throw e; }
+      }
       connected = true; render();
     } catch (e) { if (notMine(e)) return; connected = false; render(); }
   }
+  // Dead air: Wi-Fi says connected but nothing gets through. Checked every 12 s while the page is on screen.
+  signalWatch(v => { stalled = v; render(); if (!v) { listen(); refresh(); } });
+  const onState = e => { if (e.detail?.id === orderId) { listen(); refresh(); } };
+  addEventListener('orderstate', onState); unsubs.push(() => removeEventListener('orderstate', onState));
   const vis = () => { if (document.visibilityState === 'visible') { listen(); refresh(); } };
   document.addEventListener('visibilitychange', vis); addEventListener('focus', vis); addEventListener('pageshow', vis);
   unsubs.push(() => { document.removeEventListener('visibilitychange', vis); removeEventListener('focus', vis); removeEventListener('pageshow', vis); });
@@ -871,18 +1004,22 @@ async function confirmResetDemo(exists) {
 }
 
 // ---------- board ----------
+// Each move carries a fresh id with the status it moved from; the database only takes it if that's still the status.
+const mvId = () => Math.random().toString(36).slice(2, 10);
 async function boardPage(eventId) {
   setPhotoEvent(eventId);
   let ev = null, orders = [], fromCache = false, lastQueueSig = '', dragging = false, openWho = null, pickupQuery = '';
   const mgr = await isStaff();
   setupPill();
   const me = staffName(eventId);
-  const online = () => navigator.onLine && !fromCache;
+  let stalled = false;
+  const online = () => navigator.onLine && !fromCache && !stalled;
+  signalWatch(v => { stalled = v; render(); });
   let evGone = false;
-  unsubs.push(onSnapshot(doc(db, 'events', eventId), s => { ev = s.exists() ? s.data() : null; evGone = !s.exists() && !s.metadata.fromCache; render(); }));
+  unsubs.push(onSnapshot(doc(db, 'events', eventId), s => { heardServer(s); ev = s.exists() ? s.data() : null; evGone = !s.exists() && !s.metadata.fromCache; render(); }));
   unsubs.push(onSnapshot(query(collection(db, 'events', eventId, 'orders'), orderBy('createdAt')), { includeMetadataChanges: true }, s => {
-    orders = s.docs.map(d => ({ id: d.id, pending: d.metadata.hasPendingWrites, ...d.data({ serverTimestamps: 'estimate' }) }));
-    fromCache = s.metadata.fromCache; render(); syncQueue(); numberOrders();
+    heardServer(s); orders = s.docs.map(d => ({ id: d.id, pending: d.metadata.hasPendingWrites, ...d.data({ serverTimestamps: 'estimate' }) }));
+    fromCache = s.metadata.fromCache; render(); housekeeping();
   }, e => { if (e.code === 'permission-denied') location.replace(`${baseUrl()}#/staff/${encodeURIComponent(eventId)}`); }));
   const onl = () => render(); addEventListener('online', onl); addEventListener('offline', onl);
   unsubs.push(() => { removeEventListener('online', onl); removeEventListener('offline', onl); });
@@ -890,18 +1027,49 @@ async function boardPage(eventId) {
 
   // Number orders 01, 02, … in the order they came in. Every board device works it out the same way,
   // so two iPads open at once write the same numbers.
-  function numberOrders() {
-    if (fromCache) return;
-    let top = Math.max(0, ...orders.filter(o => o.status !== 'removed').map(o => o.num || 0));
-    orders.filter(o => !o.num && !o.pending && tsDate(o.createdAt)).forEach(o => {
-      o.num = ++top; updateDoc(doc(db, 'events', eventId, 'orders', o.id), { num: o.num }).catch(() => {});
-    });
+  // Housekeeping (numbers and the public line) waits a moment, with each iPad waiting a slightly different time,
+  // so a rush doesn't have every iPad rewriting the same records at once. An iPad skips what another already did,
+  // and a check every 5 s catches anything missed.
+  let houseTimer = null, serverQueueSig = null, queueInFlight = null; const numInFlight = new Set();
+  unsubs.push(onSnapshot(doc(db, 'events', eventId, 'public', 'queue'), s => { if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) serverQueueSig = (s.exists() ? (s.data().ids || []) : []).join(','); }, () => {}));
+  const housekeeping = () => { clearTimeout(houseTimer); houseTimer = setTimeout(() => { numberOrders(); syncQueue(); }, 300 + Math.random() * 900); };
+  unsubs.push(() => clearTimeout(houseTimer));
+  timers.push(setInterval(() => { numberOrders(); syncQueue(); }, 5000));
+  // Order numbers come from one shared counter, taken in turn (a transaction), so two iPads that see orders arrive in a
+  // slightly different order can never hand out the same number. Older database rules that don't allow the counter
+  // yet: fall back to each iPad counting up on its own.
+  const counterRef = doc(db, 'events', eventId, 'public', 'counter');
+  let numbering = false, legacyNums = false;
+  const byArrival = (x, y) => (tsDate(x.createdAt) || 0) - (tsDate(y.createdAt) || 0);
+  async function numberOrders() {
+    if (fromCache || numbering) return;
+    const todo = orders.filter(o => !o.num && !o.pending && tsDate(o.createdAt) && o.status !== 'removed' && !numInFlight.has(o.id)).sort(byArrival);
+    if (!todo.length) return;
+    if (legacyNums) {
+      let top = Math.max(0, ...orders.filter(o => o.status !== 'removed').map(o => o.num || 0));
+      todo.forEach(o => { o.num = ++top; numInFlight.add(o.id); updateDoc(doc(db, 'events', eventId, 'orders', o.id), { num: o.num }).catch(() => {}).finally(() => numInFlight.delete(o.id)); });
+      return;
+    }
+    numbering = true;
+    try {
+      for (const o of todo) {
+        const floor = Math.max(0, ...orders.filter(x => x.status !== 'removed').map(x => x.num || 0));
+        await timeout(runTransaction(db, async tx => {
+          const r = doc(db, 'events', eventId, 'orders', o.id);
+          const os = await tx.get(r), cs = await tx.get(counterRef);
+          if (!os.exists() || os.data().num || os.data().status === 'removed') return;
+          const n = (cs.exists() ? (cs.data().n || 0) : floor) + 1;
+          tx.set(counterRef, { n, updatedAt: serverTimestamp() }); tx.update(r, { num: n });
+        }), 15000);
+      }
+    } catch (e) { if (e.code === 'permission-denied') { legacyNums = true; numbering = false; return numberOrders(); } }
+    finally { numbering = false; }
   }
   function syncQueue() {
     if (fromCache) return; // never publish the line from this iPad's saved copy; wait for the live list
     const ids = orders.filter(o => o.status === 'queue').map(o => o.id), sig = ids.join(',');
-    if (sig === lastQueueSig) return; lastQueueSig = sig;
-    setDoc(doc(db, 'events', eventId, 'public', 'queue'), { ids, updatedAt: serverTimestamp() }).catch(() => {});
+    if (sig === serverQueueSig || sig === queueInFlight) return; queueInFlight = sig;
+    setDoc(doc(db, 'events', eventId, 'public', 'queue'), { ids, updatedAt: serverTimestamp() }).catch(() => {}).finally(() => { if (queueInFlight === sig) queueInFlight = null; });
   }
   const staff = () => (ev?.engravers?.length ? ev.engravers : ['Steph']);
   // Anyone can hold any number of pieces; oldest started sits at the top of their column.
@@ -944,7 +1112,7 @@ async function boardPage(eventId) {
       <header class="bh">${LOGO}<div><div class="t">${esc(ev.name)}</div><div class="sub">${esc(fmtDate(ev.date))}</div></div>
         <div class="k"><span><b>${n.q}</b>waiting</span><span><b>${n.p}</b>in progress</span><span><b>${n.x}</b>picked up</span>
           <button class="pu" id="openpk" type="button">Find by code ›</button><button class="pu clr" type="button" data-copylink="${esc(guestUrl(eventId))}">Copy order link</button><button class="pu clr" id="clr" type="button">Clear board</button>
-          <span class="lv ${online() ? '' : 'off'}"><i aria-hidden="true"></i>${online() ? 'Live' : 'Offline • moves save on this iPad'}</span></div>${WAVE(1180)}</header>
+          <span class="lv ${online() ? '' : 'off'}"><i aria-hidden="true"></i>${online() ? 'Live' : navigator.onLine && !fromCache ? 'Weak signal • moves save on this iPad' : 'Offline • moves save on this iPad'}</span></div>${WAVE(1180)}</header>
       <main class="lanes">
         <section class="lane q" aria-label="Queue"><h2>queue <small>${n.q}</small></h2>
           <div class="drop" data-status="queue" data-engraver="">${q.map(queueCard).join('') || '<p class="note">No one waiting.</p>'}</div></section>
@@ -987,11 +1155,13 @@ async function boardPage(eventId) {
       if (!live.length) { toast('The board is already clear.'); return; }
       if (!(await confirmBox(`Clear all ${live.length} ${live.length === 1 ? 'order' : 'orders'} off this board? Use this after a demo. Numbers start over at 01.`, 'Clear board'))) return;
       const was = live.map(o => ({ id: o.id, status: o.status })), by = me || user?.email || null;
-      const b = writeBatch(db); live.forEach(o => b.update(doc(db, 'events', eventId, 'orders', o.id), { status: 'removed', removedAt: serverTimestamp(), movedBy: by }));
+      const b = writeBatch(db); live.forEach(o => b.update(doc(db, 'events', eventId, 'orders', o.id), { status: 'removed', from: o.status, mv: mvId(), removedAt: serverTimestamp(), movedBy: by }));
       // Tapped by mistake during an event? Undo puts every card back where it was, with its number.
-      const undo = () => { const u = writeBatch(db); was.forEach(o => u.update(doc(db, 'events', eventId, 'orders', o.id), { status: o.status, removedAt: null, updatedAt: serverTimestamp(), movedBy: by }));
-        u.commit().then(() => toast('Board restored')).catch(e => toast('Could not undo: ' + (e.code || e.message))); };
-      b.commit().catch(e => toast('Could not clear the board: ' + (e.code || e.message)));
+      const undo = () => { const u = writeBatch(db); was.forEach(o => u.update(doc(db, 'events', eventId, 'orders', o.id), { status: o.status, from: 'removed', mv: mvId(), removedAt: null, updatedAt: serverTimestamp(), movedBy: by }));
+        u.commit().then(() => { setDoc(doc(db, 'events', eventId, 'public', 'counter'), { n: topNum, updatedAt: serverTimestamp() }).catch(() => {}); toast('Board restored'); }).catch(e => toast('Could not undo: ' + (e.code || e.message))); };
+      const topNum = Math.max(0, ...live.map(o => o.num || 0));
+      b.commit().then(() => setDoc(doc(db, 'events', eventId, 'public', 'counter'), { n: 0, updatedAt: serverTimestamp() }).catch(() => {}))
+        .catch(e => toast('Could not clear the board: ' + (e.code || e.message)));
       toast(`Board cleared (${live.length})`, { label: 'Undo', run: undo, ms: 30000 });
     };
     const d = document.getElementById('pk');
@@ -1013,13 +1183,14 @@ async function boardPage(eventId) {
   }
   function move(id, status, engraver = null, undo = false) {
     const o = orders.find(x => x.id === id); if (!o) return;
-    const patch = { status, updatedAt: serverTimestamp(), movedBy: me || user?.email || null };
+    // "from" lets the database refuse a move made on an out-of-date board (an iPad that was offline).
+    const patch = { status, from: o.status, mv: mvId(), updatedAt: serverTimestamp(), movedBy: me || user?.email || null };
     if (status === 'queue') { patch.engraver = null; patch.startedAt = null; patch.doneAt = null; patch.pickedAt = null; }
     if (status === 'progress') { patch.engraver = engraver; if (o.status !== 'progress') patch.startedAt = serverTimestamp(); patch.doneAt = null; patch.pickedAt = null; }
     if (status === 'done') { if (!undo) patch.doneAt = serverTimestamp(); patch.pickedAt = null; }
     if (status === 'picked') patch.pickedAt = serverTimestamp();
     if (status === 'removed') patch.removedAt = serverTimestamp();
-    updateDoc(doc(db, 'events', eventId, 'orders', id), patch).catch(e => { toast('That move did not save: ' + (e.code || e.message)); });
+    updateDoc(doc(db, 'events', eventId, 'orders', id), patch).catch(e => { toast(e.code === 'permission-denied' ? `Someone else moved #${orderNo(o)} first. The board shows where it is now.` : 'That move did not save: ' + (e.code || e.message), { label: 'OK', run: () => {}, ms: 15000 }); });
   }
   photoRerender = render;
   render();
