@@ -1,8 +1,8 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, memoryLocalCache, disableNetwork, enableNetwork,
-  doc, collection, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, serverTimestamp, writeBatch, arrayUnion, getDocFromServer, Timestamp, deleteDoc, runTransaction
+  initializeFirestore, persistentLocalCache, persistentSingleTabManager, memoryLocalCache, disableNetwork, enableNetwork,
+  doc, collection, setDoc, updateDoc, getDoc, getDocs, getDocFromCache, getDocsFromCache, onSnapshot, query, orderBy, serverTimestamp, writeBatch, arrayUnion, getDocFromServer, Timestamp, deleteDoc, runTransaction
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
@@ -17,7 +17,9 @@ const db = initializeFirestore(fb, {
   // Long-polling instead of a streaming connection: venue Wi-Fi, proxies and some phone/browser filters
   // buffer streams, which delays live updates by many seconds.
   experimentalForceLongPolling: true,
-  localCache: staffView ? persistentLocalCache({ tabManager: persistentMultipleTabManager() }) : memoryLocalCache()
+  // The first staff window keeps the offline copy (the home-screen app is always one window). Extra Safari tabs
+  // run on their own connection, so each signs in and shows its own Live status.
+  localCache: staffView ? persistentLocalCache({ tabManager: persistentSingleTabManager() }) : memoryLocalCache()
 });
 
 // ---------- weak signal ----------
@@ -313,8 +315,11 @@ function openEvents(evs) {
 async function canWorkBoard(eventId) {
   if (eventId === DEMO_ID || await isStaff()) return true;
   if (!user) return false;
-  try { return (await getDocFromServer(doc(db, 'events', eventId, 'staffSessions', user.uid))).exists(); }
-  catch (e) { try { return (await getDoc(doc(db, 'events', eventId, 'staffSessions', user.uid))).exists(); } catch (x) { return false; } }
+  // This iPad's own copy first (instant on launch); the server only when it has none. The database still checks every read.
+  const ref = doc(db, 'events', eventId, 'staffSessions', user.uid);
+  try { if ((await getDocFromCache(ref)).exists()) return true; } catch (e) {}
+  try { return (await getDocFromServer(ref)).exists(); }
+  catch (e) { try { return (await getDoc(ref)).exists(); } catch (x) { return false; } }
 }
 async function boardGate(eventId) {
   await authReady;
@@ -345,14 +350,20 @@ const crumbs = list => `<nav class="crumbs" aria-label="Breadcrumb">${list.map((
 async function staffSignIn(eventId, step) {
   $app.innerHTML = `<div class="page"><p class="note" style="padding:40px">Loading…</p></div>`;
   await authReady;
-  const mgr = await isStaff();
   const head = `<header class="band">${LOGO}<div class="ev">events</div>${WAVE(390)}</header>`;
   const setupLink = `<a class="barlink" href="#/admin">Event setup</a>`;
 
   if (!eventId) {
     let live = [];
     let failed = false;
-    try { live = openEvents(await listEvents()); } catch (e) { failed = true; }
+    // The list saved on this iPad shows at once; the server's copy replaces it a moment later.
+    const here = location.hash;
+    let cached = null; try { const c = await getDocsFromCache(collection(db, 'events')); if (!c.empty) cached = c.docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+    const fresh = listEvents();
+    if (cached && openEvents(cached).length) {
+      live = openEvents(cached);
+      fresh.then(evs => { if (location.hash === here && document.querySelector('.evpick')) { const n = openEvents(evs); if (n.map(e => e.id + e.name + e.date).join() !== live.map(e => e.id + e.name + e.date).join()) route(); } }).catch(() => {});
+    } else { try { live = openEvents(await fresh); } catch (e) { failed = true; } }
     $app.innerHTML = `<div class="page">${head}<main class="content">${crumbs([['Events']])}
       ${live.length ? `<div class="evpick tall ${smart(live.length)}">${live.map(e => `<a href="#/staff/${encodeURIComponent(e.id)}"><b>${esc(e.name)}</b><small>${esc(fmtDate(e.date))}</small></a>`).join('')}</div>`
         : failed || !navigator.onLine ? `<div class="rule"></div><h1>can't <em>connect</em></h1><p class="note">Check the Wi-Fi, then try again.</p><button class="btn" id="retry" type="button">Try again</button>`
@@ -401,6 +412,7 @@ async function staffSignIn(eventId, step) {
     const go = async () => {
       if (st.busy) return; st.busy = true; render();
       const mine = ++tries, here = location.hash;
+      if (!navigator.onLine) { st.err = "No signal. This finishes signing in once the iPad is back on Wi-Fi."; document.querySelector('.err').textContent = st.err; }
       // Weak signal: say so after 6 s; after 25 s let them try again (the first try can still land and sign them in).
       const t1 = setTimeout(() => { if (mine === tries && st.busy) { st.err = 'Weak signal. Still checking…'; document.querySelector('.err').textContent = st.err; } }, 6000);
       const t2 = setTimeout(() => { if (mine === tries && st.busy) { st.busy = false; st.err = "Couldn't reach the server. Move closer to the Wi-Fi and try again."; render(); kickNetwork(true); } }, 25000);
@@ -484,7 +496,11 @@ async function openView() {
   window.scrollTo(0, 0);
   // The status page works without the menu (orders carry their own labels), so a reopened page with no signal
   // can still show a guest's unsent order.
-  if (view === 'o') await loadCatalog().catch(() => {}); else await loadCatalog();
+  if (view === 'o') await loadCatalog().catch(() => {});
+  else if (!view || view === 'staff') loadCatalog().catch(() => {});
+  else if (view === 'board') loadCatalog().then(() => photoRerender && photoRerender()).catch(() => {});
+  else if (view === 'e' && a) { prefetchEvent(a); await loadCatalog(); }
+  else await loadCatalog();
   if (view === 'go') return goToCurrent();
   if (view === 'e' && a) return guestForm(a);
   if (view === 'o' && a && b) return statusPage(a, b);
@@ -496,6 +512,14 @@ async function openView() {
 }
 addEventListener('hashchange', route);
 
+// The guest form's event and branding start loading together with the menu instead of after it.
+const prefetched = {};
+function prefetchEvent(id) {
+  prefetched[id] = { at: Date.now(), ev: retry(() => getDoc(doc(db, 'events', id))), brand: getDoc(brandRef(id)).catch(() => null) };
+  prefetched[id].ev.catch(() => {});
+}
+const takePrefetch = id => { const p = prefetched[id]; delete prefetched[id]; return p && Date.now() - p.at < 15000 ? p : null; };
+
 // ---------- guest form ----------
 async function guestForm(eventId) {
   setPhotoEvent(eventId);
@@ -503,15 +527,19 @@ async function guestForm(eventId) {
   if (povOn(eventId)) setupPill(eventId);
   // Sign-in, the event and its branding load side by side (on a slow connection one after another adds up).
   let guestP = ensureGuest(); guestP.catch(() => {});
-  const brandP = getDoc(brandRef(eventId)).catch(() => null);
+  const pre = takePrefetch(eventId);
+  const brandP = pre ? pre.brand : getDoc(brandRef(eventId)).catch(() => null);
   let ev = null;
   // No signal throws here, and the page shows "can't connect" with Try again instead of "event not found".
-  { const s = await retry(() => getDoc(doc(db, 'events', eventId))); ev = s.exists() ? s.data() : null; }
+  { const s = await (pre ? pre.ev : retry(() => getDoc(doc(db, 'events', eventId)))); ev = s.exists() ? s.data() : null; }
   applyTheme(ev);
   flushPending(eventId);
   const head = () => `<header class="band gband">${IG}${brandCorners(brand)}${brandTop(brand)}<div class="ev">${esc(ev?.name || '')}${ev?.date ? ' · ' + esc(fmtDate(ev.date)) : ''}</div>${WAVE(390)}</header>`;
   if (!ev) { $app.innerHTML = `<div class="page"><main class="content"><h1>event not <em>found</em></h1><p class="note">Check the QR code or ask the engraver.</p></main></div>`; return; }
-  let brand = {}; { const b = await brandP; brand = b && b.exists() ? b.data() : {}; }
+  let brand = {}, brandLate = false;
+  { const b = await Promise.race([brandP, new Promise(r => setTimeout(() => r('late'), 1500))]);
+    if (b === 'late') { brandLate = true; brandP.then(x => { if (x && x.exists()) { brand = x.data(); if (location.hash.startsWith('#/e/' + encodeURIComponent(eventId)) && typeof render === 'function') render(); } }); }
+    else brand = b && b.exists() ? b.data() : {}; }
   const mine = myOrders(eventId);
   if (ev.open === false) { $app.innerHTML = `<div class="page">${head(false)}<main class="content"><h1>orders are <em>closed</em></h1><p class="note">Thanks for stopping by. Items already ordered are still being finished.</p>${mineHTML()}${brandBottom(brand)}</main></div>`; return; }
 
@@ -1009,7 +1037,6 @@ const mvId = () => Math.random().toString(36).slice(2, 10);
 async function boardPage(eventId) {
   setPhotoEvent(eventId);
   let ev = null, orders = [], fromCache = false, lastQueueSig = '', dragging = false, openWho = null, pickupQuery = '';
-  const mgr = await isStaff();
   setupPill();
   const me = staffName(eventId);
   let stalled = false;
