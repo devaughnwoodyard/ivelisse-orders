@@ -332,6 +332,24 @@ async function boardGate(eventId) {
 const POV_KEY = 'eb-pov';
 const povOn = id => { try { return sessionStorage.getItem(POV_KEY) === id; } catch (e) { return false; } };
 const setPov = id => { try { id ? sessionStorage.setItem(POV_KEY, id) : sessionStorage.removeItem(POV_KEY); } catch (e) {} };
+// Staff who open the client's side (Client's POV, or the order link on the sign-in and setup screens) get a Back button
+// to the screen they came from. The home-screen app has no browser back button, so without it they were stuck there.
+// Guests never see it: it only appears in a window that was on a staff screen first.
+const BACK_KEY = 'eb-back';
+const isGuestHash = h => /^#\/(e|o|go)(\/|$)/.test(h || '');
+function noteBack(cameFrom) {
+  let from = null;
+  try {
+    if (!isGuestHash(location.hash)) sessionStorage.removeItem(BACK_KEY);
+    else if (cameFrom && !isGuestHash(cameFrom)) sessionStorage.setItem(BACK_KEY, cameFrom);
+    from = isGuestHash(location.hash) ? sessionStorage.getItem(BACK_KEY) : null;
+  } catch (e) {}
+  let el = document.getElementById('backpill');
+  if (!from) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('a'); el.id = 'backpill'; el.className = 'backpill'; document.body.appendChild(el); }
+  el.href = from;
+  el.textContent = from.startsWith('#/board') ? '\u2039 Back to board' : from.startsWith('#/admin') ? '\u2039 Back to setup' : '\u2039 Back to staff';
+}
 // The Ivelisse Designs logo leads back to Events (the staff home), instead of a button on screen.
 let logoHref = null;
 function setupPill() {
@@ -473,7 +491,8 @@ function loadFailed(e) {
 }
 async function route() {
   if (leaveGuard && leaveGuard() && location.hash !== lastHash && !confirm('Leave without saving your changes?')) { history.replaceState(null, '', lastHash || '#/'); return; }
-  leaveGuard = null; lastHash = location.hash;
+  leaveGuard = null; const cameFrom = lastHash; lastHash = location.hash;
+  noteBack(cameFrom);
   cleanup();
   const seq = ++routeSeq; routesRunning++;
   // Still on "Loading…" after 12 seconds: say so, with a way to retry.
@@ -1138,7 +1157,7 @@ async function boardPage(eventId) {
     $app.innerHTML = `<div class="boardpage">
       <header class="bh">${LOGO}<div><div class="t">${esc(ev.name)}</div><div class="sub">${esc(fmtDate(ev.date))}</div></div>
         <div class="k"><span><b>${n.q}</b>waiting</span><span><b>${n.p}</b>in progress</span><span><b>${n.x}</b>picked up</span>
-          <button class="pu" id="openpk" type="button">Find by code ›</button><button class="pu clr" type="button" data-copylink="${esc(guestUrl(eventId))}">Copy order link</button><button class="pu clr" id="clr" type="button">Clear board</button>
+          <button class="pu" id="openpk" type="button">Find by code ›</button><button class="pu clr" type="button" data-copylink="${esc(guestUrl(eventId))}">Copy order link</button><a class="pu clr" id="bpov" href="#/e/${encodeURIComponent(eventId)}">Client's POV</a><button class="pu clr" id="clr" type="button">Clear board</button>
           <span class="lv ${online() ? '' : 'off'}"><i aria-hidden="true"></i>${online() ? 'Live' : navigator.onLine && !fromCache ? 'Weak signal • moves save on this iPad' : 'Offline • moves save on this iPad'}</span></div>${WAVE(1180)}</header>
       <main class="lanes">
         <section class="lane q" aria-label="Queue"><h2>queue <small>${n.q}</small></h2>

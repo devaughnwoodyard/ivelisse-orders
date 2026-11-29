@@ -167,6 +167,7 @@ await step('pov', async () => {
   await p.click('#povtop'); await p.waitForSelector('#next');
   ok("Client's POV opens the guest form for this event", p.url().endsWith('#/e/' + newId));
   await p.click('.gband .bbox.tc'); 
+  ok("Client's POV from setup shows Back to setup", (await p.locator('#backpill').innerText().catch(() => '')).includes('Back to setup'));
   ok('tapping the header logo in POV leads back to Events', await until(() => p.url().endsWith('#/'), 4000), p.url());
   await goSetup(p, newId); await p.click('#reuse');
   await p.waitForFunction(() => /#\/admin\/new-event/.test(location.hash), null, { timeout: 15000 }); await p.waitForFunction(() => /new-event/.test(document.querySelector('.glink .gurl')?.getAttribute('href') || '')); await sleep(400);

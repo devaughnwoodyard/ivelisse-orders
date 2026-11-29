@@ -204,5 +204,35 @@ await step('drag', async () => {
   ok('dragging to Ready marks it ready', await until(async () => (await getO(TT, g.id)).status === 'done', 5000), (await getO(TT, g.id)).status);
   await Dk.c.close(); await g.c.close();
 });
+setArea("client's POV and back");
+await step('back', async () => {
+  const B = await fresh(IPAD), b = B.p; await signIn(b, TT, 'Steph');
+  ok("the board has a Client's POV link", await b.locator('#bpov').count() === 1);
+  await b.click('#bpov'); await b.waitForSelector('#next');
+  ok("Client's POV from the board opens this event's order form", b.url().endsWith('#/e/' + TT), b.url());
+  ok('the order form shows Back to board', await until(async () => (await b.locator('#backpill').innerText().catch(() => '')).includes('Back to board'), 4000));
+  const box = await b.locator('#backpill').boundingBox();
+  ok('the Back button is a full-size tap target on screen', box && box.height >= 44 && box.x >= 0 && box.y >= 0, JSON.stringify(box));
+  await b.reload(); await b.waitForSelector('#next');
+  ok('Back to board survives a reload of the order form', await b.locator('#backpill').count() === 1);
+  await shot(b, 'pov-back-ipad');
+  await b.click('#backpill');
+  ok('Back to board returns to the board, still signed in', await until(async () => b.url().endsWith('#/board/' + TT) && await b.locator('.lanes').count(), 8000), b.url());
+  ok('the Back button is gone on the board', await b.locator('#backpill').count() === 0);
+  // The order link on the name step used to strand staff on the order form in the home-screen app.
+  await b.goto(BASE + '#/staff/' + TT + '/who'); await b.waitForSelector('.glink .gurl'); await b.click('.glink .gurl'); await b.waitForSelector('#next');
+  ok('the order link on the name step shows Back to staff', await until(async () => (await b.locator('#backpill').innerText().catch(() => '')).includes('Back to staff'), 4000));
+  await b.click('#backpill');
+  ok('Back to staff returns to the name step', await until(async () => b.url().endsWith('#/staff/' + TT + '/who') && await b.locator('[data-nm]').count(), 8000), b.url());
+  await B.c.close();
+  // A guest who scans the QR never sees it, on the form or on their status page.
+  const g = await place(TT, 'Noback');
+  ok('guests never see a Back button', await g.p.locator('#backpill').count() === 0);
+  const ph = await fresh({ viewport: { width: 390, height: 844 } }); await signIn(ph.p, TT, 'Steph'); await ph.p.click('#bpov'); await ph.p.waitForSelector('#next');
+  const pb = await ph.p.locator('#backpill').boundingBox(), lg = await ph.p.locator('.gband .bbox.tc, .gband .logo').first().boundingBox();
+  ok('on a phone the Back button does not cover the header logo', pb && lg && (pb.x + pb.width <= lg.x || pb.y + pb.height <= lg.y), JSON.stringify([pb, lg]));
+  ok('no sideways scroll with the Back button', await noHScroll(ph.p));
+  await shot(ph.p, 'pov-back-phone'); await ph.c.close(); await g.c.close();
+});
 ok('no script errors on staff pages', errs.filter(e => !/access control checks|Beacon API|Blocked by Web Inspector/.test(e)).length === 0, errs.slice(0, 5).join(' || '));
 summary(); await closeAll(); process.exit(0);
