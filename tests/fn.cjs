@@ -51,12 +51,14 @@ const R = []; let area = ''; const ok = (n, c, d = '') => { R.push({ area, name:
   ok("goes only to finished orders from yesterday's event, once per phone", to.join() === '+12145550101,+12145550201,+12145550202', to.join());
   ok('not sent for today\'s event or an event with thank-you switched off', !to.includes('+12145550301') && !to.includes('+12145550302'));
   const t = sent.find(s => s.To === '+12145550201');
-  ok('wording uses the name, item and this event\'s link', t && t.Body === "Ivelisse Designs: Hi Done, the @ivelissedesigns team hopes you're enjoying your gold tin! We'd be so grateful if you left us a quick review: https://ivelissedesigns.com/links It keeps us doing what we love. Thank you! Reply STOP to opt out.", t && t.Body);
+  ok('wording uses the name, item and this event\'s link', t && t.Body === "Ivelisse Designs: Hi Done, the @ivelissedesigns team hopes you're enjoying your gold tin! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!\nhttps://ivelissedesigns.com/links\n\nReply STOP to opt out.", t && t.Body);
   ok('picture attached: the default followup.jpg on the new domain', t && t.MediaUrl === 'https://orders.ivelissedesigns.com/followup.jpg', t && t.MediaUrl);
   sent = []; await fns.textThanks(); ok('running again the same morning sends nothing twice', sent.length === 0, sent.length);
   ok('event is stamped as thanked', !!(await db.doc('events/' + EV).get()).data().thanksSentAt);
   await db.doc('events/pic-ev').set({ name: 'Pic', date: yesterday }); await db.doc('events/pic-ev/public/followupImg').set({ url: 'https://firebasestorage.example/x.jpg' }); await db.doc('events/pic-ev/orders/a').set({ name: 'P', status: 'done', phone: '+12145550401', textOptIn: true });
-  sent = []; await fns.textThanks(); ok("an event's own picture and the default review link are used when set that way", sent.length === 1 && sent[0].MediaUrl === 'https://firebasestorage.example/x.jpg' && /maps\.app\.goo\.gl\/zyrToGerBpppPteV8/.test(sent[0].Body), JSON.stringify(sent));
+  sent = []; await fns.textThanks(); ok("an event's own picture and the default review link are used when set that way", sent.length === 1 && sent[0].MediaUrl === 'https://firebasestorage.example/x.jpg' && sent[0].Body.includes('\nhttps://orders.ivelissedesigns.com/review\n') && !/goo\.gl/.test(sent[0].Body), JSON.stringify(sent));
+  await db.doc('events/old-ev').set({ name: 'Old', date: yesterday, followLink: 'https://maps.app.goo.gl/zyrToGerBpppPteV8' }); await db.doc('events/old-ev/orders/a').set({ name: 'Q', status: 'done', phone: '+12145550402', textOptIn: true });
+  sent = []; await fns.textThanks(); ok('an event saved with the old Google link is sent the clean review address, on its own line', sent.length === 1 && sent[0].Body.includes('\nhttps://orders.ivelissedesigns.com/review\n') && !/goo\.gl/.test(sent[0].Body), JSON.stringify(sent).slice(0, 400));
   const len = t ? t.Body.length : 0; ok(`thank-you text length is ${len} characters (2 SMS segments + picture = 1 MMS)`, len > 0 && len < 320);
   const f = R.filter(x => !x.pass); console.log(`\n== ${R.length - f.length}/${R.length} passed`); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -16,7 +16,11 @@ const TWILIO_TOKEN = defineSecret('TWILIO_TOKEN');
 const TWILIO_FROM = defineSecret('TWILIO_FROM');
 const SECRETS = [TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM];
 const TZ = 'America/Chicago';
-const DEFAULT_LINK = 'https://maps.app.goo.gl/zyrToGerBpppPteV8';
+// The review link in the thank-you text. The Google short link ended in a character some phones left out of the
+// tappable link, so the text carries this clean address instead; that page forwards to the Google review page.
+const DEFAULT_LINK = 'https://orders.ivelissedesigns.com/review';
+const OLD_GOOGLE_LINK = 'https://maps.app.goo.gl/zyrToGerBpppPteV8';
+const reviewLink = l => (!l || l === OLD_GOOGLE_LINK) ? DEFAULT_LINK : l;
 const DEFAULT_PIC = 'https://orders.ivelissedesigns.com/followup.jpg';
 
 const itemName = o => String(o.labels?.piece || o.item || 'item').toLowerCase();
@@ -66,7 +70,7 @@ exports.textThanks = onSchedule({ schedule: '0 9 * * *', timeZone: TZ, secrets: 
     const ev = evDoc.data();
     if (ev.thanksOn === false || ev.thanksSentAt || ev.demo) continue;
     const pic = await db.doc(`events/${evDoc.id}/public/followupImg`).get();
-    const media = (pic.exists && pic.data().url) || DEFAULT_PIC, link = ev.followLink || DEFAULT_LINK;
+    const media = (pic.exists && pic.data().url) || DEFAULT_PIC, link = reviewLink(ev.followLink);
     const orders = await evDoc.ref.collection('orders').get(), done = new Set();
     for (const d of orders.docs) {
       const o = d.data();
@@ -74,7 +78,7 @@ exports.textThanks = onSchedule({ schedule: '0 9 * * *', timeZone: TZ, secrets: 
       if (o.status !== 'done' && o.status !== 'picked') continue;
       if (!o.phone || !o.textOptIn || !usPhone(o.phone) || o.demo || o.textThanksSid || done.has(o.phone)) continue;
       done.add(o.phone);
-      const body = `Ivelisse Designs: Hi ${o.name}, the @ivelissedesigns team hopes you're enjoying your ${itemName(o)}! We'd be so grateful if you left us a quick review: ${link} It keeps us doing what we love. Thank you! Reply STOP to opt out.`;
+      const body = `Ivelisse Designs: Hi ${o.name}, the @ivelissedesigns team hopes you're enjoying your ${itemName(o)}! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!\n${link}\n\nReply STOP to opt out.`;
       try { const sid = await sendText(o.phone, body, media); await d.ref.update({ textThanksSid: sid }); }
       catch (err) { logger.error('thank-you text failed', evDoc.id, d.id, err.message); }
     }

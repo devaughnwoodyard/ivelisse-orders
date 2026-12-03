@@ -834,7 +834,9 @@ const TEXT_FROM = '+1 (469) 398-8476';
 // Steph's Google Business Profile link.
 const REVIEW_URL = 'https://share.google/pYr87ENQgaxoU85Ng';
 const IG_URL = 'https://instagram.com/ivelissedesigns';
-const FOLLOW_URL = 'https://maps.app.goo.gl/zyrToGerBpppPteV8'; // Google Maps review page
+const FOLLOW_URL = 'https://orders.ivelissedesigns.com/review'; // clean address that forwards to the Google Maps review page
+const OLD_FOLLOW_URL = 'https://maps.app.goo.gl/zyrToGerBpppPteV8'; // events saved with this are sent the clean address instead
+const reviewLink = l => (!l || l === OLD_FOLLOW_URL) ? FOLLOW_URL : l;
 // Picture texted with the thank-you when an event doesn't set its own (public, so Twilio can fetch it).
 const FOLLOW_IMG = 'followup.jpg';
 const followRef = id => doc(db, 'events', id, 'public', 'followup');
@@ -933,7 +935,7 @@ function showTextSim(ev, order, pos, link) {
   // The thank-you goes out a few hours later, but never overnight: late orders get it the next morning at 10.
   // The thank-you goes out at 9 AM the morning after the event.
   const thanksAt = (() => { const m = ev?.date ? new Date(ev.date + 'T09:00:00') : new Date(at(0)); m.setDate(m.getDate() + 1); m.setHours(9, 0, 0, 0); return m; })();
-  const follow = ev?.followLink || FOLLOW_URL;
+  const follow = reviewLink(ev?.followLink);
   const now = new Date();
   const linkA = u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`;
   const card = (title, domain, hero) => `<div class="ims-card"><div class="hero">${hero}</div><div class="meta"><div class="t">${esc(title)}</div><div class="d">${esc(domain)}</div></div></div>`;
@@ -943,7 +945,7 @@ function showTextSim(ev, order, pos, link) {
       `Ivelisse Designs: Thanks, ${esc(name)}! Your ${esc(piece)} order is in and you're #${line} in line. Reply STOP to opt out, HELP for help.`] },
     { meta: `${stamp(at(18))}`, items: [`Ivelisse Designs: ${esc(name)}, your ${esc(piece)} is ready! Pick it up ${esc(pick)}. Reply STOP to opt out.`] },
     ...(ev?.thanksOn === false ? [] : [{ meta: `${stamp(thanksAt)}`, items: [
-      `Ivelisse Designs: Hi ${esc(name)}, the @ivelissedesigns team hopes you're enjoying your ${esc(piece)}! We'd be so grateful if you left us a quick review: ${linkA(follow)} It keeps us doing what we love. Thank you! Reply STOP to opt out.`,
+      `Ivelisse Designs: Hi ${esc(name)}, the @ivelissedesigns team hopes you're enjoying your ${esc(piece)}! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!<br>${linkA(follow)}<br><br>Reply STOP to opt out.`,
       { card: card('Ivelisse Designs', follow.replace(/^https?:\/\//, '').split('/')[0], `<img src="${FOLLOW_IMG}" alt="" style="width:100%;height:100%;object-fit:cover">`) }] }])
   ];
 
@@ -1764,7 +1766,7 @@ async function setupPage(eventId) {
   const readFollow = async (a, b) => { const f = await getDoc(a); if (!f.exists()) return false; followOrig = f.data().orig || f.data().img || null; followFit = f.data().fit || null; const g = await getDoc(b); followImg = g.exists() ? (g.data().img || null) : followOrig; return true; };
   try { const l = await getDoc(lastFollowRef()); lastLink = l.exists() ? (l.data().link || '') : ''; } catch (e) {}
   try { if (!(await readFollow(followRef(eventId), followImgRef(eventId)))) await readFollow(lastFollowRef(), lastFollowImgRef()); } catch (e) {}
-  const st = { theme: themeOf(ev), thanksOn: ev.thanksOn !== false, followLink: ev.followLink || lastLink || FOLLOW_URL, preview: ev.preview !== false, name: ev.name || '', date: ev.date || '', open: ev.open !== false, engravers: [...(ev.engravers || [])], pickupNote: ev.pickupNote || 'at the engraving table', pin: savedPin,
+  const st = { theme: themeOf(ev), thanksOn: ev.thanksOn !== false, followLink: reviewLink(ev.followLink || lastLink), preview: ev.preview !== false, name: ev.name || '', date: ev.date || '', open: ev.open !== false, engravers: [...(ev.engravers || [])], pickupNote: ev.pickupNote || 'at the engraving table', pin: savedPin,
     maxChars: maxChars(ev), nameLabel: ev.nameLabel || '', fonts: fontKeys(ev), blockOrder: [...(ev.blockOrder || [])] };
   // Working copy of the menu, carrying this event's on/off switches.
   const cat = JSON.parse(JSON.stringify(CAT));
@@ -1863,7 +1865,7 @@ async function setupPage(eventId) {
           <div class="smshead"><span class="smsav">ID</span>Ivelisse Designs</div>
           <div class="smsbody"><small>Morning after the event · 9:00 AM</small>
             <img class="smsimg" src="${esc(followImg || FOLLOW_IMG)}" alt="">
-            <p class="smsbub">Ivelisse Designs: Hi Ava, the @ivelissedesigns team hopes you're enjoying your leather bag tag! We'd be so grateful if you left us a quick review: <u id="s-flinkprev">${esc((st.followLink || FOLLOW_URL).replace(/^https?:\/\//, ''))}</u> It keeps us doing what we love. Thank you! Reply STOP to opt out.</p></div></div></div></section>
+            <p class="smsbub">Ivelisse Designs: Hi Ava, the @ivelissedesigns team hopes you're enjoying your leather bag tag! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!<br><u id="s-flinkprev">${esc((st.followLink || FOLLOW_URL).replace(/^https?:\/\//, ''))}</u><br><br>Reply STOP to opt out.</p></div></div></div></section>
 
       <section class="card step"><h2><span class="n">8</span>after the event</h2>
         <button class="btn out" id="export" type="button">Export orders</button>
