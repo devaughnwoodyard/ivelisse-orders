@@ -194,7 +194,7 @@ await step('stock', async () => {
   const S = await fresh(); const q = S.p, E = adb.doc('events/' + PR), K = adb.doc(`events/${PR}/public/stock`);
   await E.update({ 'items.journal': true, 'items.bagtag': true, soldOut: { journal: true } });
   await open(q, PR);
-  ok('a piece marked sold out shows greyed with a sold-out tag', await until(async () => (await q.locator('.pcard.sold[data-item="journal"]').count()) === 1 && /sold out/i.test(await txt(q)), 5000), (await txt(q)).slice(0, 200));
+  ok('a piece marked sold out shows greyed with a sold-out strip', await until(async () => (await q.locator('.pcard.sold[data-item="journal"] .soldstrip').count()) === 1 && /sold out/i.test(await txt(q)), 5000), (await txt(q)).slice(0, 200));
   ok('a sold-out piece cannot be picked', await q.locator('[data-item="journal"]').isDisabled());
   ok('the form starts on a piece that is still available', (await q.getAttribute('[data-item="bagtag"]', 'aria-checked')) === 'true');
   await E.update({ soldOut: {}, qty: { bagtag: 2 } }); await K.set({ counts: { bagtag: 2 } });
@@ -208,10 +208,11 @@ await step('stock', async () => {
   await q.reload(); await q.waitForSelector('[data-item]');
   ok('3 of 20 left (15%): no almost-gone tag', (await q.locator('.lowtag').count()) === 0);
   await K.set({ counts: { bagtag: 19 } });
-  ok('1 of 20 left (under 10%): "almost gone" tag shows live, top left', await until(async () => (await q.locator('.pcard.low[data-item="bagtag"] .lowtag').count()) === 1, 8000));
+  ok('1 of 20 left (under 10%): "almost gone" strip shows live, top of the card', await until(async () => (await q.locator('.pcard.low[data-item="bagtag"] .lowtag').count()) === 1, 8000));
   { const t = await q.locator('.lowtag').boundingBox(), ph = await q.locator('[data-item="bagtag"] .ph').boundingBox(), cd = await q.locator('[data-item="bagtag"]').boundingBox();
-    ok('the tag sits on the card edge, not over the item photo', t && ph && t.y + t.height <= ph.y + 2 && t.x < cd.x + cd.width / 2, JSON.stringify([t, ph])); }
-  ok('the tag uses the button color', await q.evaluate(() => getComputedStyle(document.querySelector('.lowtag')).backgroundColor === getComputedStyle(document.querySelector('#next')).backgroundColor));
+    ok('the strip sits above the item photo, not over it', t && ph && t.y + t.height <= ph.y + 2 && t.x < cd.x + cd.width / 2, JSON.stringify([t, ph])); }
+  ok('the strip says Almost gone, with no count', (await q.locator('.lowtag').innerText()).trim().toLowerCase() === 'almost gone');
+  ok('the strip uses the button color', await q.evaluate(() => getComputedStyle(document.querySelector('.lowtag')).backgroundColor === getComputedStyle(document.querySelector('#next')).backgroundColor));
   ok('almost-gone card: no sideways scroll', await noHScroll(q), await overflowers(q));
   await K.set({ counts: { bagtag: 20 } });
   ok('at the limit it switches to sold out, not almost gone', await until(async () => (await q.locator('.pcard.sold[data-item="bagtag"]').count()) === 1 && (await q.locator('.lowtag').count()) === 0, 8000));

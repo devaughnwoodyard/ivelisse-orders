@@ -3,7 +3,7 @@
 //   2. Ready         - when staff mark the order ready on the board
 //   3. Thank-you     - 9 AM (Central) the morning after the event
 // Each text can be switched off per event in event setup (textPlacedOn, textReadyOn, thanksOn).
-// Also keeps the per-item order counts the guest form uses for "sold out" (events/<id>/public/stock).
+// Also numbers each order (01, 02, …) as soon as it arrives, and keeps the per-item order counts the guest form uses for "sold out" (events/<id>/public/stock).
 // Twilio credentials live in Firebase secrets: TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM (+1XXXXXXXXXX).
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
@@ -104,4 +104,24 @@ exports.countStock = onDocumentWritten({ document: 'events/{eventId}/orders/{ord
   }
   if (!Object.keys(counts).length) return;
   await db.doc(`events/${eventId}/public/stock`).set({ counts, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+});
+
+// 5. Order number, the moment the order arrives (before, it waited for a staff board to be open).
+// Same counter the board uses (events/<id>/public/counter), taken in a transaction, so the two never hand out the same number.
+exports.numberOrder = onDocumentCreated({ document: 'events/{eventId}/orders/{orderId}' }, async e => {
+  const { eventId, orderId } = e.params;
+  const ref = db.doc(`events/${eventId}/orders/${orderId}`), counter = db.doc(`events/${eventId}/public/counter`);
+  try {
+    await db.runTransaction(async tx => {
+      const [os, cs] = await Promise.all([tx.get(ref), tx.get(counter)]);
+      if (!os.exists || os.data().num || os.data().status === 'removed') return;
+      let base = cs.exists ? (cs.data().n || 0) : null;
+      if (base == null) { // no counter yet: start after the highest number already on the board
+        const nums = await tx.get(db.collection(`events/${eventId}/orders`).where('num', '>', 0).select('num', 'status'));
+        base = Math.max(0, ...nums.docs.filter(d => d.data().status !== 'removed').map(d => d.data().num || 0));
+      }
+      tx.set(counter, { n: base + 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      tx.update(ref, { num: base + 1 });
+    });
+  } catch (err) { logger.error('numbering failed', eventId, orderId, err.message); }
 });
