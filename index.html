@@ -847,6 +847,11 @@ details.newev{display:block}
 .gstock .pvtog{margin:0}.gstock .lbl span{color:var(--muted);font-weight:400}
 .backpill .bw{text-transform:none}
 @media (max-width:520px){.backpill .bl{display:none}.backpill .bw{text-transform:capitalize}}
+/* almost gone: a tab hanging off the card's top-left edge, so it never sits on the item photo */
+.pick:has(.pcard.low){padding-top:26px}
+.pcard.low{overflow:visible;border-top-left-radius:0}
+.pcard.low .ph{border-radius:0}
+.lowtag{position:absolute;bottom:calc(100% + 2px);left:-2px;z-index:3;background:var(--ink);color:#fff;font:800 .6875rem/1 var(--body);letter-spacing:.1em;text-transform:uppercase;padding:6px 10px;border-radius:10px 10px 0 0;box-shadow:0 -2px 8px #00000022;white-space:nowrap;pointer-events:none}
 </style>
 </head>
 <body>

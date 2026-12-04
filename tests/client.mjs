@@ -204,6 +204,17 @@ await step('stock', async () => {
   ok('a spot freeing up un-greys it live, without a reload', await until(async () => (await q.locator('.pcard.sold').count()) === 0, 8000));
   await K.set({ counts: { bagtag: 2 } });
   ok('selling out live moves the pick off it', await until(async () => (await q.locator('.pcard.sold[data-item="bagtag"]').count()) === 1 && (await q.getAttribute('[data-item="journal"]', 'aria-checked')) === 'true', 8000));
+  await K.set({ counts: { bagtag: 0 } }); await E.update({ qty: { bagtag: 20 } }); await K.set({ counts: { bagtag: 17 } });
+  await q.reload(); await q.waitForSelector('[data-item]');
+  ok('3 of 20 left (15%): no almost-gone tag', (await q.locator('.lowtag').count()) === 0);
+  await K.set({ counts: { bagtag: 19 } });
+  ok('1 of 20 left (under 10%): "almost gone" tag shows live, top left', await until(async () => (await q.locator('.pcard.low[data-item="bagtag"] .lowtag').count()) === 1, 8000));
+  { const t = await q.locator('.lowtag').boundingBox(), ph = await q.locator('[data-item="bagtag"] .ph').boundingBox(), cd = await q.locator('[data-item="bagtag"]').boundingBox();
+    ok('the tag sits on the card edge, not over the item photo', t && ph && t.y + t.height <= ph.y + 2 && t.x < cd.x + cd.width / 2, JSON.stringify([t, ph])); }
+  ok('the tag uses the button color', await q.evaluate(() => getComputedStyle(document.querySelector('.lowtag')).backgroundColor === getComputedStyle(document.querySelector('#next')).backgroundColor));
+  ok('almost-gone card: no sideways scroll', await noHScroll(q), await overflowers(q));
+  await K.set({ counts: { bagtag: 20 } });
+  ok('at the limit it switches to sold out, not almost gone', await until(async () => (await q.locator('.pcard.sold[data-item="bagtag"]').count()) === 1 && (await q.locator('.lowtag').count()) === 0, 8000));
   await K.set({ counts: { bagtag: 0 } }); await E.update({ qty: { journal: 3 } }); await K.set({ counts: { journal: 2 } });
   await q.reload(); await q.waitForSelector('[data-item]'); await q.click('[data-item="journal"]'); await q.click('#next'); await q.fill('#nm', 'Last'); await q.click('#next');
   await K.set({ counts: { journal: 3 } }); await q.click('#send'); await sleep(800);

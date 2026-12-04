@@ -166,6 +166,8 @@ const groupsFor = (ev, it) => it.groups.filter(g => !(ev?.hidden || {})[`${it.id
 // The order counts live in events/<id>/public/stock, kept by the server as orders come in.
 const limitOf = (ev, id) => { const n = Math.floor(+(ev?.qty || {})[id]); return n > 0 ? n : null; };
 const orderedOf = (stock, id) => +((stock?.counts || {})[id]) || 0;
+// Almost gone: a limit is set and fewer than 10% of it are left (but not sold out).
+const almostGone = (ev, stock, id) => { const lim = limitOf(ev, id); if (lim == null || soldOutOf(ev, stock, id)) return false; return (lim - orderedOf(stock, id)) < lim * 0.1; };
 const soldOutOf = (ev, stock, id) => !!(ev?.soldOut || {})[id] || (limitOf(ev, id) != null && orderedOf(stock, id) >= limitOf(ev, id));
 const stockRef = id => doc(db, 'events', id, 'public', 'stock');
 // Which of the three order texts this event sends. Each one has its own switch in event setup.
@@ -614,8 +616,8 @@ async function guestForm(eventId) {
         ${mineHTML()}
         ${cats.length > 1 ? `<fieldset><legend>what are we <em>making?</em></legend>${radios('cat', cats.map(x => [x.c.id, x.c.label]), st.cat, 'seg')}</fieldset>` : ''}
         <fieldset><legend>what are we personalizing?</legend>
-          <div class="pick ${smart(items.length)}" role="radiogroup" aria-label="Item">${items.map(p => { const so = sold(p.id); return `<button type="button" class="pcard ${so ? 'sold' : ''}" role="radio" aria-checked="${!so && p.id === st.item}" ${so ? 'disabled aria-disabled="true"' : ''} data-item="${esc(p.id)}">
-            ${!so && p.id === st.item ? '<span class="tick" aria-hidden="true">✓</span>' : ''}${so ? '<span class="soldtag">sold out</span>' : ''}<span class="ph">${previewHTML(ev, { item: p.id, opts: firstOpts(ev, p), name: '' }, false)}</span><span class="chip">${esc(p.label.toLowerCase())}</span></button>`; }).join('') || '<p class="note">Nothing is on the menu yet.</p>'}</div></fieldset>
+          <div class="pick ${smart(items.length)}" role="radiogroup" aria-label="Item">${items.map(p => { const so = sold(p.id), low = almostGone(ev, stock, p.id); return `<button type="button" class="pcard ${so ? 'sold' : ''} ${low ? 'low' : ''}" role="radio" aria-checked="${!so && p.id === st.item}" ${so ? 'disabled aria-disabled="true"' : ''} data-item="${esc(p.id)}">
+            ${!so && p.id === st.item ? '<span class="tick" aria-hidden="true">✓</span>' : ''}${so ? '<span class="soldtag">sold out</span>' : ''}${low ? '<span class="lowtag">Almost gone</span>' : ''}<span class="ph">${previewHTML(ev, { item: p.id, opts: firstOpts(ev, p), name: '' }, false)}</span><span class="chip">${esc(p.label.toLowerCase())}</span></button>`; }).join('') || '<p class="note">Nothing is on the menu yet.</p>'}</div></fieldset>
         ${items.length && items.every(p => sold(p.id)) ? `<p class="note" style="text-align:center">Everything here is sold out${cats.length > 1 ? '. Try another one above.' : '. Thanks for stopping by.'}</p>` : ''}`;
       bar = `<button class="btn" id="next" type="button" ${it && !sold(it.id) ? '' : 'disabled'}>Personalize it</button>`;
     } else if (st.step === 2) {
