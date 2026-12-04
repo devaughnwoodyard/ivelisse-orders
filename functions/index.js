@@ -1,9 +1,11 @@
 // Order texts for Ivelisse Orders, sent through Twilio.
 //   1. Order placed  - when a guest submits an order with a phone number
 //   2. Ready         - when staff mark the order ready on the board
-//   3. Thank-you     - 9 AM (Central) the morning after the event, if the event has it switched on
+//   3. Thank-you     - 9 AM (Central) the morning after the event
+// Each text can be switched off per event in event setup (textPlacedOn, textReadyOn, thanksOn).
+// Also keeps the per-item order counts the guest form uses for "sold out" (events/<id>/public/stock).
 // Twilio credentials live in Firebase secrets: TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM (+1XXXXXXXXXX).
-const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineSecret } = require('firebase-functions/params');
 const { logger } = require('firebase-functions');
@@ -43,6 +45,8 @@ async function sendText(to, body, mediaUrl) {
 exports.textOrderPlaced = onDocumentCreated({ document: 'events/{eventId}/orders/{orderId}', secrets: SECRETS }, async e => {
   const o = e.data?.data(); if (!o || !o.phone || !o.textOptIn || !usPhone(o.phone) || o.demo) return;
   const { eventId, orderId } = e.params;
+  const ev = (await db.doc(`events/${eventId}`).get()).data() || {};
+  if (ev.textPlacedOn === false) return;
   const q = await db.doc(`events/${eventId}/public/queue`).get();
   const ids = q.exists ? (q.data().ids || []) : []; const n = ids.indexOf(orderId) >= 0 ? ids.indexOf(orderId) + 1 : ids.length || 1;
   const body = `Ivelisse Designs: Thanks, ${o.name}! Your ${itemName(o)} order is in and you're #${n} in line. Reply STOP to opt out, HELP for help.`;
@@ -56,6 +60,7 @@ exports.textOrderReady = onDocumentUpdated({ document: 'events/{eventId}/orders/
   if (!o || before.status === 'done' || o.status !== 'done' || o.textReadySid) return;
   if (!o.phone || !o.textOptIn || !usPhone(o.phone) || o.demo) return;
   const ev = (await db.doc(`events/${e.params.eventId}`).get()).data() || {};
+  if (ev.textReadyOn === false) return;
   const body = `Ivelisse Designs: ${o.name}, your ${itemName(o)} is ready! Pick it up ${ev.pickupNote || 'at the engraving table'}. Reply STOP to opt out.`;
   try { const sid = await sendText(o.phone, body); await e.data.after.ref.update({ textReadySid: sid }); }
   catch (err) { logger.error('ready text failed', e.params.eventId, e.params.orderId, err.message); }
@@ -84,4 +89,19 @@ exports.textThanks = onSchedule({ schedule: '0 9 * * *', timeZone: TZ, secrets: 
     }
     await evDoc.ref.update({ thanksSentAt: admin.firestore.FieldValue.serverTimestamp() });
   }
+});
+
+// 4. Item counts for sold out. Every order counts against its item's limit, except one taken off the
+// board before anyone started it (a cancel or a duplicate), which frees its spot again.
+const countsToward = o => !!o && !(o.status === 'removed' && o.from === 'queue');
+exports.countStock = onDocumentWritten({ document: 'events/{eventId}/orders/{orderId}' }, async e => {
+  const b = e.data.before.exists ? e.data.before.data() : null, a = e.data.after.exists ? e.data.after.data() : null;
+  if (b && a && b.item === a.item && countsToward(b) === countsToward(a)) return; // a move that doesn't change any count
+  const { eventId } = e.params, counts = {};
+  for (const item of new Set([b?.item, a?.item].filter(Boolean))) {
+    const snap = await db.collection(`events/${eventId}/orders`).where('item', '==', item).select('status', 'from').get();
+    counts[item] = snap.docs.filter(d => countsToward(d.data())).length;
+  }
+  if (!Object.keys(counts).length) return;
+  await db.doc(`events/${eventId}/public/stock`).set({ counts, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
 });

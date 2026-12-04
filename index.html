@@ -838,6 +838,13 @@ details.newev{display:block}
 .thpick input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .thwarn{color:var(--warn);font-size:.75rem;display:block;margin-top:4px}
 @media (max-width:520px){.thgrid{grid-template-columns:repeat(8,minmax(0,1fr))}}
+/* sold out */
+.pcard.sold{cursor:not-allowed;border-color:#fff}.pcard.sold .ph{opacity:.4;filter:grayscale(1)}.pcard.sold .chip{opacity:.55;text-decoration:line-through}
+.soldtag{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:2;background:#2b2522;color:#fff;font:800 .6875rem var(--body);letter-spacing:.08em;text-transform:uppercase;padding:5px 10px;border-radius:999px;white-space:nowrap}
+.gsold{font:800 .6875rem var(--body);letter-spacing:.06em;text-transform:uppercase;color:#fff;background:#2b2522;border-radius:999px;padding:3px 8px;margin-top:4px}
+.gstock{display:flex;flex-direction:column;gap:6px;border-top:1px solid #0000001a;border-bottom:1px solid #0000001a;padding:10px 0;margin:2px 0}
+.gstock input[type=number]{font:600 1rem var(--body);padding:10px 12px;border:1.5px solid #0000002a;border-radius:10px 0;width:100%}
+.gstock .pvtog{margin:0}.gstock .lbl span{color:var(--muted);font-weight:400}
 </style>
 </head>
 <body>
