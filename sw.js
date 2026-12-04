@@ -1,6 +1,6 @@
 // App-shell cache so the board and forms open without a connection after the first visit.
 // Firestore traffic is never intercepted; the Firebase SDK handles offline data itself.
-const CACHE = 'eb-v86';
+const CACHE = 'eb-v87';
 const SHELL = ['./', './index.html', './app.js', './preview.js', './firebase-config.js', './manifest.webmanifest', './icon.svg', './logo.png', './logo-steph.png'];
 const CDN = ['www.gstatic.com', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 // A new version downloads every file fresh (not from the browser's 10-minute cache) and replaces the old set whole.

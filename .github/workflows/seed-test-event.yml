@@ -1,0 +1,29 @@
+# Makes or refreshes TEST EVENT in the live database with fake orders (they never send texts).
+name: seed test event
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: How many fake orders
+        default: '12'
+      reset:
+        description: Clear the old test orders first
+        type: boolean
+        default: true
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - run: node scripts/seed-test-event.cjs
+        env:
+          COUNT: ${{ inputs.count }}
+          RESET: ${{ inputs.reset }}

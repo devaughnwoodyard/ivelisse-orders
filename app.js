@@ -1462,23 +1462,9 @@ async function createEvent(name, date, src) {
 }
 
 // ---------- TEST EVENT (QA) ----------
-// One fixed event for trying changes: same menu, staff and PIN as the latest real event. Its dummy orders are marked
+// One fixed event for trying changes, made and filled by the "seed test event" GitHub job. Its dummy orders are marked
 // demo, so they never text anyone, but they count toward item quantities (to try Almost gone / Sold out).
 // The general guest link (#/go) never sends a guest here.
-const TEST_ID = 'test-event';
-async function openTestEvent(evs) {
-  if (!(await getDoc(doc(db, 'events', TEST_ID))).exists()) {
-    const src = evs.filter(e => !e.test && e.id !== DEMO_ID).sort(byDateDesc)[0];
-    const setup = src ? setupFrom(src) : { engravers: ['Steph'], pickupNote: 'at the engraving table', items: Object.fromEntries(allPieces().map(({ it }) => [it.id, true])), hidden: {} };
-    await setDoc(doc(db, 'events', TEST_ID), { ...setup, name: 'TEST EVENT', date: todayStr(), test: true, photos: {}, open: false, createdAt: serverTimestamp(), ...(src ? { copiedFrom: src.id } : {}) });
-    let pin = ''; if (src) { try { pin = await loadPin(src.id); } catch (x) {} }
-    await setDoc(pinRef(TEST_ID), { pin: pin || newPin(), updatedAt: serverTimestamp() });
-    if (src) { try { const b = await getDoc(brandRef(src.id)); if (b.exists()) await setDoc(brandRef(TEST_ID), b.data()); } catch (x) {} }
-    if (src) { try { const ps = (await getDocs(collection(db, 'events', src.id, 'public'))).docs.filter(d => d.id.startsWith('photo_'));
-      await Promise.all(ps.map(d => setDoc(doc(db, 'events', TEST_ID, 'public', d.id), d.data()))); } catch (x) {} }
-  }
-  location.hash = '#/admin/' + TEST_ID;
-}
 const TEST_NAMES = ['Ava', 'Liam', 'Sofia', 'Noah', 'Maya', 'Ethan', 'Camila', 'Jordan', 'Priya', 'Zoe', 'Harper', 'Mateo', 'Isla', 'Leo', 'Nia', 'Kai', 'Ruby', 'Omar', 'Elena', 'Jude'];
 const pickOne = a => a[Math.floor(Math.random() * a.length)];
 async function addTestOrders(eventId, ev, count, itemId) {
@@ -1527,18 +1513,19 @@ async function adminPage() {
   try { evs = await listEvents(); }
   catch (e) { $app.innerHTML = `<div class="wrap"><p class="err">Could not load events: ${esc(e.code || e.message)}</p></div>`; return; }
   const today = todayStr();
-  const real = evs.filter(e => e.id !== DEMO_ID && !e.test), testEv = evs.find(e => e.id === TEST_ID);
+  const real = evs.filter(e => e.id !== DEMO_ID && !e.test), tests = evs.filter(e => e.test);
   const live = openEvents(evs), isLive = ev => live.some(e => e.id === ev.id);
-  const upcoming = real.filter(e => isLive(e) || (e.date || '') >= addDays(today, -1)).sort((a, b) => -byDateDesc(a, b));
+  // TEST EVENT always sits with the current events (it's re-dated each time it's refilled), marked as a test.
+  const upcoming = [...tests, ...real.filter(e => isLive(e) || (e.date || '') >= addDays(today, -1)).sort((a, b) => -byDateDesc(a, b))];
   const past = real.filter(e => !isLive(e) && (e.date || '') < addDays(today, -1)).sort(byDateDesc);
   // Each event's PIN, for the tiles (managers can read them).
   const pins = {};
   await Promise.all(upcoming.map(e => loadPin(e.id).then(p => { pins[e.id] = p; }).catch(() => {})));
   const making = ev => allPieces().filter(({ it }) => offered(ev, it.id)).map(({ it }) => it.label);
   const tile = ev => { const to = `#/admin/${encodeURIComponent(ev.id)}`, on = isLive(ev), staff = (ev.engravers || []).length, m = making(ev);
-    return `<article class="etile ${on ? 'live' : ''} ${ev.open === false ? 'closed' : ''}">
+    return `<article class="etile ${on ? 'live' : ''} ${ev.test ? 'etest' : ''} ${ev.open === false ? 'closed' : ''}">
       <a class="etop" href="${to}" aria-label="Set up ${esc(ev.name)}">
-        <span class="chip ${on ? 'live' : ''}">${on ? 'Live now' : 'Closed'}</span>
+        <span class="chip ${on ? 'live' : ''}">${on ? 'Live now' : 'Closed'}</span>${ev.test ? '<span class="chip testchip">Test</span>' : ''}
         <h2>${esc(ev.name)}</h2><p class="edate">${esc(fmtDate(ev.date))}</p>
         <dl class="estats"><div><dt>Staff</dt><dd>${staff}</dd></div><div><dt>PIN</dt><dd class="epin">${esc(pins[ev.id] || '····')}</dd></div><div><dt>Pieces</dt><dd>${m.length}</dd></div></dl>
         <p class="emaking">${m.length ? m.map(esc).join(' · ') : 'Nothing on the menu yet'}</p>
@@ -1546,11 +1533,7 @@ async function adminPage() {
       <a class="btn pov" data-pov="${esc(ev.id)}" href="#/e/${encodeURIComponent(ev.id)}">Client's POV</a></article>`; };
   const row = ev => `<a class="evcard" href="#/admin/${encodeURIComponent(ev.id)}"><div><b>${esc(ev.name)}</b><span>${esc(fmtDate(ev.date))} · ${(ev.engravers || []).length} staff</span></div><span class="chip">${ev.open === false ? 'Closed' : 'Open'}</span><span class="chev" aria-hidden="true">›</span></a>`;
   setPov(null);
-  const testCard = `<div class="testev"><div><b>TEST EVENT</b><span class="chip ${testEv && testEv.open !== false ? 'live' : ''}">${testEv ? (testEv.open !== false ? 'On' : 'Off') : 'Not made yet'}</span>
-      <small>For trying changes with dummy orders. Guests are never sent here.</small></div>
-      <button class="btn out" id="testev" type="button">${testEv ? 'Open TEST EVENT' : 'Make TEST EVENT'}</button></div>`;
   $app.innerHTML = `${staffHead('event setup', 'setup')}<main class="wrap">
-    ${testCard}
     <div class="etiles ${smart(upcoming.length)}">${upcoming.slice().sort((a, b) => isLive(b) - isLive(a)).map(tile).join('') || '<p class="note">Nothing scheduled. Create an event below.</p>'}</div>
     <details class="newev card" ${upcoming.length ? '' : 'open'}><summary>+ New event</summary>
       <form id="new" class="newform">
@@ -1563,8 +1546,6 @@ async function adminPage() {
   </main>`;
   bindStaffHead();
   document.querySelectorAll('[data-pov]').forEach(a => a.onclick = () => setPov(a.dataset.pov));
-  document.getElementById('testev').onclick = async e => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Opening…';
-    try { await openTestEvent(evs); } catch (err) { b.disabled = false; b.textContent = 'Open TEST EVENT'; toast('Could not open: ' + (err.code || err.message)); } };
   document.getElementById('new').onsubmit = async e => {
     e.preventDefault();
     const name = document.getElementById('n-name').value.trim(), date = document.getElementById('n-date').value;
