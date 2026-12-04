@@ -4,8 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       count:
-        description: How many fake orders
+        description: How many fake orders (0 = leave the orders alone)
         default: '12'
+      pin:
+        description: Staff PIN for TEST EVENT (4 digits, optional)
+        default: ''
       reset:
         description: Clear the old test orders first
         type: boolean
@@ -27,3 +30,4 @@ jobs:
         env:
           COUNT: ${{ inputs.count }}
           RESET: ${{ inputs.reset }}
+          PIN: ${{ inputs.pin }}

@@ -1,14 +1,16 @@
 // Makes (or refreshes) TEST EVENT in the live database and fills it with fake orders at every stage.
 // Run from GitHub: Actions > "seed test event" > Run workflow. Uses the FIREBASE_SERVICE_ACCOUNT key.
 // Fake orders are marked demo, so they never send texts. They count toward item quantities.
-//   COUNT  how many fake orders (default 12)   RESET  "true" clears the old test orders first (default)
+//   COUNT  how many fake orders (default 12; 0 = leave the orders alone)   RESET  "true" clears the old test orders first (default)
+//   PIN    optional 4-digit staff PIN for TEST EVENT
 // With a reset it also sets up two items to look at: the first item SOLD OUT (3 of 3 ordered) and the
 // second ALMOST GONE (10 of 11 ordered, under 10% left). Any extra orders go to the other items.
 const path = require('path');
 const admin = require(require.resolve('firebase-admin', { paths: [path.join(__dirname, '../functions'), path.join(__dirname, '../tests')] }));
 admin.initializeApp({ projectId: 'ivelisse-board' });
 const db = admin.firestore(), TS = admin.firestore.Timestamp, ID = 'test-event';
-const COUNT = Math.max(1, Math.min(40, parseInt(process.env.COUNT || '12', 10) || 12)), RESET = process.env.RESET !== 'false';
+const COUNT = Math.max(0, Math.min(40, parseInt(process.env.COUNT ?? '12', 10) || 0)), RESET = process.env.RESET !== 'false' && COUNT > 0;
+const PIN = String(process.env.PIN || '').trim();
 const NAMES = ['Ava', 'Liam', 'Sofia', 'Noah', 'Maya', 'Ethan', 'Camila', 'Jordan', 'Priya', 'Zoe', 'Harper', 'Mateo', 'Isla', 'Leo', 'Nia', 'Kai', 'Ruby', 'Omar', 'Elena', 'Jude'];
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -35,6 +37,12 @@ const COPY = ['engravers', 'pickupNote', 'items', 'hidden', 'maxChars', 'followL
     console.log('TEST EVENT already there: turned on, dated today');
   }
   ev = (await ref.get()).data();
+  if (PIN) {
+    if (!/^\d{4}$/.test(PIN)) throw new Error('PIN must be 4 digits');
+    await db.doc(`events/${ID}/private/access`).set({ pin: PIN, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    console.log('PIN set to ' + PIN);
+  }
+  if (!COUNT) { console.log('No new orders (count 0)'); console.log(`PIN: ${(await db.doc(`events/${ID}/private/access`).get()).data()?.pin}`); process.exit(0); }
 
   if (RESET) {
     const old = (await db.collection(`events/${ID}/orders`).get()).docs;
