@@ -476,7 +476,7 @@ async function staffSignIn(eventId, step) {
 async function goToCurrent() {
   $app.innerHTML = `<div class="page"><p class="note" style="padding:40px">Loading…</p></div>`;
   let live = [];
-  try { live = openEvents(await listEvents()); } catch (e) {}
+  try { live = openEvents(await listEvents()).filter(e => !e.test); } catch (e) {}
   // Guests arrive from an event QR or a shared link; this fallback just opens the closest open event.
   if (live.length) { location.replace(`${baseUrl()}#/e/${encodeURIComponent(live[0].id)}`); return; }
   if (live.length > 1) {
@@ -1448,6 +1448,52 @@ async function createEvent(name, date, src) {
   return id;
 }
 
+// ---------- TEST EVENT (QA) ----------
+// One fixed event for trying changes: same menu, staff and PIN as the latest real event. Its dummy orders are marked
+// demo, so they never text anyone, but they count toward item quantities (to try Almost gone / Sold out).
+// The general guest link (#/go) never sends a guest here.
+const TEST_ID = 'test-event';
+async function openTestEvent(evs) {
+  if (!(await getDoc(doc(db, 'events', TEST_ID))).exists()) {
+    const src = evs.filter(e => !e.test && e.id !== DEMO_ID).sort(byDateDesc)[0];
+    const setup = src ? setupFrom(src) : { engravers: ['Steph'], pickupNote: 'at the engraving table', items: Object.fromEntries(allPieces().map(({ it }) => [it.id, true])), hidden: {} };
+    await setDoc(doc(db, 'events', TEST_ID), { ...setup, name: 'TEST EVENT', date: todayStr(), test: true, photos: {}, open: false, createdAt: serverTimestamp(), ...(src ? { copiedFrom: src.id } : {}) });
+    let pin = ''; if (src) { try { pin = await loadPin(src.id); } catch (x) {} }
+    await setDoc(pinRef(TEST_ID), { pin: pin || newPin(), updatedAt: serverTimestamp() });
+    if (src) { try { const b = await getDoc(brandRef(src.id)); if (b.exists()) await setDoc(brandRef(TEST_ID), b.data()); } catch (x) {} }
+    if (src) { try { const ps = (await getDocs(collection(db, 'events', src.id, 'public'))).docs.filter(d => d.id.startsWith('photo_'));
+      await Promise.all(ps.map(d => setDoc(doc(db, 'events', TEST_ID, 'public', d.id), d.data()))); } catch (x) {} }
+  }
+  location.hash = '#/admin/' + TEST_ID;
+}
+const TEST_NAMES = ['Ava', 'Liam', 'Sofia', 'Noah', 'Maya', 'Ethan', 'Camila', 'Jordan', 'Priya', 'Zoe', 'Harper', 'Mateo', 'Isla', 'Leo', 'Nia', 'Kai', 'Ruby', 'Omar', 'Elena', 'Jude'];
+const pickOne = a => a[Math.floor(Math.random() * a.length)];
+async function addTestOrders(eventId, ev, count, itemId) {
+  const pieces = allPieces().filter(({ it }) => offered(ev, it.id) && groupsFor(ev, it).every(g => choicesFor(ev, it, g).length));
+  const pool = itemId ? pieces.filter(p => p.it.id === itemId) : pieces;
+  if (!pool.length) throw new Error('No items are on at this event.');
+  const fonts = fontKeys(ev), b = writeBatch(db), ids = [];
+  for (let i = 0; i < count; i++) {
+    const { cat, it } = pickOne(pool), opts = {};
+    groupsFor(ev, it).forEach(g => { opts[g.id] = pickOne(choicesFor(ev, it, g)).id; });
+    const labels = { piece: it.label, opts: groupsFor(ev, it).map(g => ({ g: g.label, c: g.choices.find(c => c.id === opts[g.id])?.label || opts[g.id], id: opts[g.id] })) };
+    const ref = doc(collection(db, 'events', eventId, 'orders')); ids.push(ref.id);
+    b.set(ref, { uid: user.uid, service: cat.id, item: it.id, opts, labels, font: pickOne(fonts), name: pickOne(TEST_NAMES), status: 'queue', engraver: null, createdAt: serverTimestamp(), clientAt: Date.now() + i, demo: true });
+  }
+  b.set(doc(db, 'events', eventId, 'public', 'queue'), { ids: arrayUnion(...ids), updatedAt: serverTimestamp() }, { merge: true });
+  await b.commit();
+}
+async function clearTestOrders(eventId) {
+  const refs = (await getDocs(collection(db, 'events', eventId, 'orders'))).docs.map(d => d.ref);
+  for (let i = 0; i < refs.length; i += 400) { const b = writeBatch(db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
+  const b = writeBatch(db);
+  b.set(doc(db, 'events', eventId, 'public', 'queue'), { ids: [], updatedAt: serverTimestamp() });
+  b.set(doc(db, 'events', eventId, 'public', 'counter'), { n: 0, updatedAt: serverTimestamp() });
+  b.set(stockRef(eventId), { counts: {}, updatedAt: serverTimestamp() });
+  await b.commit();
+  return refs.length;
+}
+
 // One-time cleanup (Nov 2026): delete the old test and demo events, keeping only TikTok Popcorn.
 // Runs when a manager opens Event setup; safe to run again since missing events are skipped.
 const OLD_EVENTS = ['demo', 'event-2-2026-11-21', 'test-1-2026-11-20', 'test-2026-11-09'];
@@ -1468,7 +1514,7 @@ async function adminPage() {
   try { evs = await listEvents(); }
   catch (e) { $app.innerHTML = `<div class="wrap"><p class="err">Could not load events: ${esc(e.code || e.message)}</p></div>`; return; }
   const today = todayStr();
-  const real = evs.filter(e => e.id !== DEMO_ID);
+  const real = evs.filter(e => e.id !== DEMO_ID && !e.test), testEv = evs.find(e => e.id === TEST_ID);
   const live = openEvents(evs), isLive = ev => live.some(e => e.id === ev.id);
   const upcoming = real.filter(e => isLive(e) || (e.date || '') >= addDays(today, -1)).sort((a, b) => -byDateDesc(a, b));
   const past = real.filter(e => !isLive(e) && (e.date || '') < addDays(today, -1)).sort(byDateDesc);
@@ -1487,7 +1533,11 @@ async function adminPage() {
       <a class="btn pov" data-pov="${esc(ev.id)}" href="#/e/${encodeURIComponent(ev.id)}">Client's POV</a></article>`; };
   const row = ev => `<a class="evcard" href="#/admin/${encodeURIComponent(ev.id)}"><div><b>${esc(ev.name)}</b><span>${esc(fmtDate(ev.date))} · ${(ev.engravers || []).length} staff</span></div><span class="chip">${ev.open === false ? 'Closed' : 'Open'}</span><span class="chev" aria-hidden="true">›</span></a>`;
   setPov(null);
+  const testCard = `<div class="testev"><div><b>TEST EVENT</b><span class="chip ${testEv && testEv.open !== false ? 'live' : ''}">${testEv ? (testEv.open !== false ? 'On' : 'Off') : 'Not made yet'}</span>
+      <small>For trying changes with dummy orders. Guests are never sent here.</small></div>
+      <button class="btn out" id="testev" type="button">${testEv ? 'Open TEST EVENT' : 'Make TEST EVENT'}</button></div>`;
   $app.innerHTML = `${staffHead('event setup', 'setup')}<main class="wrap">
+    ${testCard}
     <div class="etiles ${smart(upcoming.length)}">${upcoming.slice().sort((a, b) => isLive(b) - isLive(a)).map(tile).join('') || '<p class="note">Nothing scheduled. Create an event below.</p>'}</div>
     <details class="newev card" ${upcoming.length ? '' : 'open'}><summary>+ New event</summary>
       <form id="new" class="newform">
@@ -1500,6 +1550,8 @@ async function adminPage() {
   </main>`;
   bindStaffHead();
   document.querySelectorAll('[data-pov]').forEach(a => a.onclick = () => setPov(a.dataset.pov));
+  document.getElementById('testev').onclick = async e => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Opening…';
+    try { await openTestEvent(evs); } catch (err) { b.disabled = false; b.textContent = 'Open TEST EVENT'; toast('Could not open: ' + (err.code || err.message)); } };
   document.getElementById('new').onsubmit = async e => {
     e.preventDefault();
     const name = document.getElementById('n-name').value.trim(), date = document.getElementById('n-date').value;
@@ -1875,6 +1927,30 @@ async function setupPage(eventId) {
   const brandFile = async (k, f) => { if (!f) return; toast('Saving image…'); let data; try { data = await fileToLogo(f, k === 'tc' ? 1400 : 900); } catch (err) { toast(`That image couldn't be read (${f.type || f.name || 'unknown type'}). Try a PNG or JPG.`); return; }
     if (await setBrand(k, data, await containFit(data, BRAND_ASPECT[k]))) brandAdjust(k); };
 
+  // Test tools (TEST EVENT only): dummy orders that never text, and a clear-all.
+  const testToolsHTML = () => `<section class="card step testtools"><h2><span class="n">★</span>test tools</h2>
+      <p class="hint">Dummy orders land in the queue with made-up names and no phone number, so they never send texts. They count toward item quantities, so you can push an item to Almost gone or Sold out. Turn the event on and off in step 6.</p>
+      <div class="ttrow"><label class="lbl" for="t-item">Item</label><select id="t-item"><option value="">Any item on the menu</option>${allPieces().filter(({ it }) => offered(ev, it.id)).map(({ it }) => `<option value="${esc(it.id)}">${esc(it.label)}</option>`).join('')}</select>
+        <label class="lbl" for="t-n">How many</label><input id="t-n" type="number" min="1" max="20" value="5" inputmode="numeric"></div>
+      <div class="btnrow three"><button class="btn" id="t-add" type="button">Add dummy orders</button><a class="btn out" href="#/board/${encodeURIComponent(eventId)}">Open the board</a><button class="btn out danger" id="t-clear" type="button">Clear all orders</button></div></section>`;
+  function bindTestTools() {
+    const add = document.getElementById('t-add'); if (!add) return;
+    add.onclick = async () => {
+      const n = Math.max(1, Math.min(20, Math.floor(+document.getElementById('t-n').value) || 5)), item = document.getElementById('t-item').value;
+      add.disabled = true; add.textContent = 'Adding…';
+      try {
+        if (dirty) await save(true);
+        const fresh = (await getDoc(doc(db, 'events', eventId))).data() || {};
+        if (fresh.open === false) { toast('Turn TEST EVENT on first (step 6), then add orders.'); return; }
+        await addTestOrders(eventId, fresh, n, item); toast(`${n} dummy order${n === 1 ? '' : 's'} added`);
+      } catch (err) { toast('Could not add: ' + (err.code || err.message)); }
+      finally { add.disabled = false; add.textContent = 'Add dummy orders'; }
+    };
+    document.getElementById('t-clear').onclick = async () => {
+      if (!(await confirmBox('Delete every order in TEST EVENT, including any you placed from your phone? Order numbers and item counts start over.', 'Clear all'))) return;
+      try { const k = await clearTestOrders(eventId); toast(`Cleared ${k} order${k === 1 ? '' : 's'}`); } catch (err) { toast('Could not clear: ' + (err.code || err.message)); }
+    };
+  }
   function render(focusId) {
     const y = scrollY;
     $app.innerHTML = `${staffHead('event setup', 'setup', savedName)}<main class="wrap setup">
@@ -1882,6 +1958,7 @@ async function setupPage(eventId) {
       ${linkBox(eventId)}
       <div class="btnrow three"><button class="btn" id="povtop" type="button">Open Client's POV</button><button class="btn out" id="reuse" type="button" >Reuse this event setup</button></div>
       <p class="hint" style="margin:6px 0 0">Reuse makes a copy of this setup (staff, PIN, menu, photos, branding, pickup spot, texts) with a blank name and date to fill in.</p>
+      ${ev.test ? testToolsHTML() : ''}
 
       <section class="card step"><h2><span class="n">1</span>details</h2>
         <div class="two"><div class="field"><label class="lbl" for="s-name">Event name</label><input id="s-name" value="${esc(st.name)}"></div>
@@ -1944,7 +2021,7 @@ async function setupPage(eventId) {
     catch (err) { toast('Could not save the image: ' + (err.code || err.message)); return false; }
   }
   function bind() {
-    bindStaffHead(); tree.bind();
+    bindStaffHead(); tree.bind(); bindTestTools();
     const bindChips = () => document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { st.engravers.splice(+b.dataset.rm, 1); document.getElementById('chips').innerHTML = chipsHTML(); bindChips(); markDirty(); });
     bindChips();
     const engIn = document.getElementById('s-eng');
