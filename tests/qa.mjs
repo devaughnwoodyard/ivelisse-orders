@@ -20,15 +20,22 @@ await step('make', async () => {
   ok('it makes TEST EVENT from the latest real event, open and dated today', e && e.test === true && e.name === 'TEST EVENT' && e.open === true && (e.engravers || []).length > 0, JSON.stringify(e).slice(0, 200));
   ok('it has a PIN', !!(await adb.doc(`events/${T}/private/access`).get()).data()?.pin);
   let os = await orders(T); const by = s => os.filter(o => o.status === s).length;
-  ok('12 fake orders across every stage', os.length === 12 && by('queue') && by('progress') && by('done') && by('picked'), JSON.stringify(['queue', 'progress', 'done', 'picked'].map(by)));
-  ok('fake orders are demo with no phone (never text) and numbered 01-12', os.every(o => o.demo === true && !o.phone) && os.map(o => o.num).sort((a, b) => a - b).join() === Array.from({ length: 12 }, (_, i) => i + 1).join());
+  const n0 = os.length;
+  ok('fake orders across every stage (at least 13: 3 for sold out, 10 for almost gone)', n0 >= 13 && by('queue') && by('progress') && by('done') && by('picked'), JSON.stringify([n0, ...['queue', 'progress', 'done', 'picked'].map(by)]));
+  ok('fake orders are demo with no phone (never text) and numbered from 01', os.every(o => o.demo === true && !o.phone) && os.map(o => o.num).sort((a, b) => a - b).join() === Array.from({ length: n0 }, (_, i) => i + 1).join());
+  const qy = e.qty || {}, ids = Object.keys(qy), cnt = (await adb.doc(`events/${T}/public/stock`).get()).data()?.counts || {};
+  const soId = ids.find(k => qy[k] === 3), lowId = ids.find(k => qy[k] === 11);
+  ok('one item is sold out (3 of 3) and one almost gone (10 of 11)', soId && lowId && cnt[soId] === 3 && cnt[lowId] === 10 && os.filter(o => o.item === soId).length === 3 && os.filter(o => o.item === lowId).length === 10, JSON.stringify({ qy, cnt }));
+  { const G = await fresh(); await G.p.goto(BASE + '#/e/' + T); await G.p.waitForSelector('[data-item]');
+    ok('the guest form shows the Sold out and Almost gone strips', await until(async () => await G.p.locator(`.pcard.sold[data-item="${soId}"] .soldstrip`).count() === 1 && await G.p.locator(`.pcard.low[data-item="${lowId}"] .lowtag`).count() === 1, 8000));
+    await G.c.close(); }
   ok('orders being engraved or done have someone on them', os.filter(o => o.status !== 'queue').every(o => e.engravers.includes(o.engraver)));
   const q = (await adb.doc(`events/${T}/public/queue`).get()).data()?.ids || [];
   ok('the line holds just the waiting orders', q.length === by('queue'));
   const r2 = run({ COUNT: '5' }); os = await orders(T);
-  ok('running it again replaces the old fake orders', r2.status === 0 && os.length === 5 && os.map(o => o.num).sort((a, b) => a - b).join() === '1,2,3,4,5', os.length);
+  ok('running it again replaces the old fake orders', r2.status === 0 && os.length === n0 && os.map(o => o.num).sort((a, b) => a - b).join() === Array.from({ length: n0 }, (_, i) => i + 1).join(), os.length);
   const r3 = run({ COUNT: '3', RESET: 'false' }); os = await orders(T);
-  ok('with reset off it adds on, numbering after the last', r3.status === 0 && os.length === 8 && Math.max(...os.map(o => o.num)) === 8);
+  ok('with reset off it adds on, numbering after the last', r3.status === 0 && os.length === n0 + 3 && Math.max(...os.map(o => o.num)) === n0 + 3);
 
   const { c, p } = await fresh(DESK); await mgr(p); await p.waitForSelector('.etile');
   ok('Event setup shows TEST EVENT as a tile marked Test', await p.locator('.etile.etest').count() === 1 && /test/i.test(await p.locator('.etile.etest .testchip').innerText()));
@@ -36,10 +43,11 @@ await step('make', async () => {
   ok('its tile opens its setup with the test tools', await until(() => p.url().endsWith('#/admin/' + T) && p.locator('.testtools').count(), 10000), p.url());
   ok('test tools: no sideways scroll on a desktop', await noHScroll(p), await overflowers(p));
   await p.fill('#t-n', '6'); await p.click('#t-add');
-  ok('Add dummy orders puts 6 more in the queue', await until(async () => (await orders(T)).length === 14, 8000), (await orders(T)).length);
+  const before = (await orders(T)).length;
+  ok('Add dummy orders puts 6 more in the queue', await until(async () => (await orders(T)).length === before + 6, 8000), (await orders(T)).length);
   const one = await p.locator('#t-item option').nth(1).getAttribute('value');
   await p.selectOption('#t-item', one); await p.fill('#t-n', '3'); await p.click('#t-add');
-  ok('picking an item adds orders for just that item', await until(async () => (await orders(T)).length === 17, 8000));
+  ok('picking an item adds orders for just that item', await until(async () => (await orders(T)).length === before + 9, 8000));
   await p.click('[data-open="0"]'); await saved(p); await p.click('#t-add');
   ok('adding orders while it is off says to turn it on first', await until(async () => /Turn TEST EVENT on first/.test(await p.locator('.toast').innerText().catch(() => '')), 5000));
   await p.click('[data-open="1"]'); await saved(p);

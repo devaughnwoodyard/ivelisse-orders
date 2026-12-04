@@ -2,6 +2,8 @@
 // Run from GitHub: Actions > "seed test event" > Run workflow. Uses the FIREBASE_SERVICE_ACCOUNT key.
 // Fake orders are marked demo, so they never send texts. They count toward item quantities.
 //   COUNT  how many fake orders (default 12)   RESET  "true" clears the old test orders first (default)
+// With a reset it also sets up two items to look at: the first item SOLD OUT (3 of 3 ordered) and the
+// second ALMOST GONE (10 of 11 ordered, under 10% left). Any extra orders go to the other items.
 const path = require('path');
 const admin = require(require.resolve('firebase-admin', { paths: [path.join(__dirname, '../functions'), path.join(__dirname, '../tests')] }));
 admin.initializeApp({ projectId: 'ivelisse-board' });
@@ -44,21 +46,37 @@ const COPY = ['engravers', 'pickupNote', 'items', 'hidden', 'maxChars', 'followL
 
   const cats = (await db.doc('config/catalog').get()).data()?.categories || [];
   const hid = ev.hidden || {};
-  const pieces = cats.flatMap(c => (c.items || []).map(it => ({ c, it })))
-    .filter(({ it }) => !ev.items || ev.items[it.id] === true)
+  const usable = cats.flatMap(c => (c.items || []).map(it => ({ c, it })))
     .map(p => ({ ...p, groups: (p.it.groups || []).filter(g => !hid[`${p.it.id}/${g.id}`]).map(g => ({ ...g, choices: g.choices.filter(x => !hid[`${p.it.id}/${g.id}/${x.id}`]) })) }))
     .filter(p => p.groups.every(g => g.choices.length));
+  let pieces = usable.filter(({ it }) => !ev.items || ev.items[it.id] === true);
+  // Sold out and Almost gone need two items: turn on another one from the menu if the copied setup has only one.
+  if (RESET && pieces.length < 2 && usable.length >= 2) {
+    const add = usable.filter(p => !pieces.includes(p)).slice(0, 2 - pieces.length);
+    pieces = [...pieces, ...add];
+    await ref.update(Object.fromEntries(add.map(p => [`items.${p.it.id}`, true])));
+    console.log('Turned on ' + add.map(p => p.it.label).join(', ') + ' so both states show');
+  }
   if (!pieces.length) throw new Error('No items are on at TEST EVENT. Turn some on in Event setup.');
   const fonts = Array.isArray(ev.fonts) && ev.fonts.length ? ev.fonts : ['script', 'serif'];
   const staff = ev.engravers?.length ? ev.engravers : ['Steph'];
 
+  // Item for each order. On a reset: 3 for the sold-out item, 10 for the almost-gone one, the rest elsewhere.
+  let items = [], qty = null;
+  if (RESET && pieces.length >= 2) {
+    const [so, low] = pieces, others = pieces.slice(2), extra = others.length ? Math.max(0, COUNT - 13) : 0;
+    items = [...Array(3).fill(so), ...Array(10).fill(low), ...Array.from({ length: extra }, () => pick(others))].sort(() => Math.random() - 0.5);
+    qty = { [so.it.id]: 3, [low.it.id]: 11 };
+    console.log(`Sold out: ${so.it.label} (3 of 3)   Almost gone: ${low.it.label} (10 of 11)`);
+  } else items = Array.from({ length: COUNT }, () => pick(pieces));
+  const N = items.length;
   // A mix like mid-event: picked up, ready, being engraved, and a line waiting.
-  const plan = Array.from({ length: COUNT }, (_, i) => { const f = i / COUNT; return f < 0.1 ? 'picked' : f < 0.25 ? 'done' : f < 0.45 ? 'progress' : 'queue'; });
+  const plan = Array.from({ length: N }, (_, i) => { const f = i / N; return f < 0.1 ? 'picked' : f < 0.25 ? 'done' : f < 0.45 ? 'progress' : 'queue'; });
   const now = Date.now(), min = m => TS.fromMillis(now - m * 60000), b = db.batch(), queue = [];
   plan.forEach((status, i) => {
-    const { c, it, groups } = pick(pieces), opts = {};
+    const { c, it, groups } = items[i], opts = {};
     groups.forEach(g => { opts[g.id] = pick(g.choices).id; });
-    const age = (COUNT - i) * 4 + 2; // older orders are further along
+    const age = (N - i) * 4 + 2; // older orders are further along
     const o = { uid: 'test-seed', service: c.id, item: it.id, opts, font: pick(fonts), name: pick(NAMES), status, engraver: null, demo: true, num: ++num,
       labels: { piece: it.label, opts: groups.map(g => ({ g: g.label, c: g.choices.find(x => x.id === opts[g.id])?.label || opts[g.id], id: opts[g.id] })) },
       createdAt: min(age), clientAt: now - age * 60000 };
@@ -69,9 +87,13 @@ const COPY = ['engravers', 'pickupNote', 'items', 'hidden', 'maxChars', 'followL
   });
   b.set(db.doc(`events/${ID}/public/queue`), { ids: RESET ? queue : admin.firestore.FieldValue.arrayUnion(...queue), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: !RESET });
   b.set(db.doc(`events/${ID}/public/counter`), { n: num, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+  if (qty) b.update(ref, { qty, soldOut: {} });
   await b.commit();
+  // Item counts for sold out (the live server keeps these too; set them now so the screen is right straight away).
+  const counts = {}; (await db.collection(`events/${ID}/orders`).get()).docs.forEach(d => { const o = d.data(); if (!(o.status === 'removed' && o.from === 'queue')) counts[o.item] = (counts[o.item] || 0) + 1; });
+  await db.doc(`events/${ID}/public/stock`).set({ counts, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
   const tally = plan.reduce((a, s) => (a[s] = (a[s] || 0) + 1, a), {});
-  console.log(`Added ${COUNT} fake orders: ${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(', ')}`);
+  console.log(`Added ${N} fake orders: ${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(', ')}`);
   console.log(`PIN: ${(await db.doc(`events/${ID}/private/access`).get()).data()?.pin}   Staff: ${staff.join(', ')}`);
   console.log('Order link: https://orders.ivelissedesigns.com/#/e/' + ID);
   process.exit(0);
