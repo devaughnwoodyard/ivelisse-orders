@@ -1358,6 +1358,17 @@ const ADJ_CTX = {
   tc: { bg: 'var(--band)', html: '<i class="adjoff" style="right:150%"></i><i class="adjoff" style="left:150%"></i>' },
   photo: { bg: '#2a2a2a', html: '' }
 };
+// Header layout for adjusting the three top logos together, in % of the header width (matches .bbox in index.html):
+// [left, top, width, height]. The header shown is HDR_H wide-units tall.
+const HDR_H = 34, HDR_BOX = { tl: [4, 4, 24, 14], tr: [72, 4, 24, 14], tc: [35, 3, 30, 20] };
+// Adjusting one top logo shows the whole header: band color, the other logos as guests see them, and the event name.
+function headerCtx(brand, k, evName) {
+  const at = ([l, t, w, h]) => `left:${l}%;top:${t / HDR_H * 100}%;width:${w}%;height:${h / HDR_H * 100}%`;
+  const others = ['tl', 'tc', 'tr'].filter(x => x !== k).map(x => {
+    const img = brand?.[x] ? brandImg(brand, x) : x === 'tc' ? `<img class="bcontain" src="${STEPH_LOGO}" alt="">` : '';
+    return img ? `<span class="adjslot" style="${at(HDR_BOX[x])}">${img}</span>` : `<span class="adjslot empty" style="${at(HDR_BOX[x])}"></span>`; }).join('');
+  return { header: true, bg: '#2b2522', at: at(HDR_BOX[k]), html: `${others}<span class="adjev">${esc(evName || 'your event')}</span>` };
+}
 // Canva-style framing: drag to move, pinch / scroll / slider to zoom, 3×3 grid, undo and redo.
 // The dimmed part outside the frame is kept with the image but never shown to guests.
 function openAdjust({ src, fit, aspect = 1, title = 'Adjust', ctx = ADJ_CTX.photo, base = null, onSave }) {
@@ -1365,12 +1376,14 @@ function openAdjust({ src, fit, aspect = 1, title = 'Adjust', ctx = ADJ_CTX.phot
   const hist = [{ ...f }]; let hi = 0;
   const d = document.createElement('dialog'); d.className = 'adj';
   const fw = aspect >= 2.5 ? 80 : aspect > 1.2 ? 46 : 56, light = /cream/.test(ctx.bg);
+  // A top logo is framed in place inside a full header; other images get a frame centered on a plain stage.
+  const frameOpen = ctx.header ? `<div class="adjhdr" style="aspect-ratio:${100 / HDR_H}">${ctx.html}<div class="adjframe inhdr" style="${ctx.at}">` : `<div class="adjframe" style="width:${fw}%;aspect-ratio:${aspect}">${ctx.html}`;
   d.innerHTML = `<div class="adjtop"><button type="button" class="btn out" data-undo>↶ Undo</button><b>${esc(title)}</b><button type="button" class="btn out" data-redo>Redo ↷</button></div>
-    <div class="adjstage ${light ? 'light' : ''}" style="background:${ctx.bg}"><div class="adjframe" style="width:${fw}%;aspect-ratio:${aspect}">${ctx.html}<img class="pfit adjdim" src="${esc(src)}" alt=""><div class="adjclip"><img class="pfit" src="${esc(src)}" alt=""></div><div class="adjgrid" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div></div>
+    <div class="adjstage ${light ? 'light' : ''} ${ctx.header ? 'hdr' : ''}" style="background:${ctx.bg}">${frameOpen}<img class="pfit adjdim" src="${esc(src)}" alt=""><div class="adjclip"><img class="pfit" src="${esc(src)}" alt=""></div><div class="adjgrid" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>${ctx.header ? '</div>' : ''}</div>
     <label class="adjzoom"><span>Zoom <b data-zv>(100%)</b></span><input type="range" min="20" max="400" step="5" list="adjticks" data-zoom></label>
     <datalist id="adjticks">${Array.from({ length: 77 }, (_, i) => `<option value="${20 + i * 5}"></option>`).join('')}</datalist>
     <div class="adjpos"><label>Zoom %<input type="number" step="5" data-nz></label><label>Left / right %<input type="number" step="1" data-nx></label><label>Up / down %<input type="number" step="1" data-ny></label></div>
-    <p class="hint">Drag to move. Pinch, scroll or use the slider to zoom. Only what's inside the box shows to guests.</p>
+    <p class="hint">${ctx.header ? 'This is the whole header guests see. ' : ''}Drag to move. Pinch, scroll or use the slider to zoom. Only what's inside the box shows to guests.</p>
     <div class="adjbar"><button type="button" class="linkbtn" data-reset>Reset</button><button type="button" class="btn out" data-cancel>Back</button><button type="button" class="btn" data-save>Save</button></div>`;
   document.body.appendChild(d);
   const frame = d.querySelector('.adjframe'), stage = d.querySelector('.adjstage'), imgs = d.querySelectorAll('.pfit'), zoom = d.querySelector('[data-zoom]');
@@ -1923,7 +1936,8 @@ async function setupPage(eventId) {
     ${tooLight(st.theme[k]) ? `<small class="thwarn">${k === 'band' ? 'This color is light, so header text and icons switch to dark. Use a logo made for a light background.' : 'This color is light. White text on it may be hard to read.'}</small>` : ''}</div>`;
   const themePicker = () => `<div class="thbox"><h3>colors</h3>${themeRow('band', 'Header color', 'The band at the top of every guest page.')}${themeRow('ink', 'Button color', 'Buttons, selected choices and highlights.')}</div>`;
   const brandAdjust = k => { if (!brand[k]) return; const l = BRAND_SLOTS.find(x => x[0] === k)[1];
-    openAdjust({ src: brand[k], fit: brand.fit?.[k], aspect: BRAND_ASPECT[k], ctx: ADJ_CTX[k], title: `${l} · zoomed in`, onSave: fit => setBrand(k, brand[k], fit) }); };
+    const top = k === 'tl' || k === 'tr' || k === 'tc';
+    openAdjust({ src: brand[k], fit: brand.fit?.[k], aspect: BRAND_ASPECT[k], ctx: top ? headerCtx(brand, k, st.name) : ADJ_CTX[k], title: top ? `${l} · in the header` : `${l} · zoomed in`, onSave: fit => setBrand(k, brand[k], fit) }); };
   const brandFile = async (k, f) => { if (!f) return; toast('Saving image…'); let data; try { data = await fileToLogo(f, k === 'tc' ? 1400 : 900); } catch (err) { toast(`That image couldn't be read (${f.type || f.name || 'unknown type'}). Try a PNG or JPG.`); return; }
     if (await setBrand(k, data, await containFit(data, BRAND_ASPECT[k]))) brandAdjust(k); };
 
