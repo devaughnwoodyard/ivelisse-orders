@@ -192,6 +192,9 @@ await step('drag', async () => {
   const Dk = await fresh({ viewport: { width: 1180, height: 820 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 }); const d = Dk.p;
   const g = await place(TT, 'Dragme'); await signIn(d, TT, 'Sydney');
   await until(() => card(d, 'Dragme').count(), 5000);
+  // The board numbers a new order right after it appears, which redraws the board. Grab the card after that,
+  // or the card under the pointer is replaced mid-press and the drag never starts.
+  await until(async () => (await getO(TT, g.id))?.num && /#0?\d/.test(await card(d, 'Dragme').innerText()), 5000); await sleep(300);
   const from = await card(d, 'Dragme').locator('.nm').boundingBox(), to = await d.locator('.lane.staff.mine .drop').boundingBox();
   await d.mouse.move(from.x + 30, from.y + 8); await d.mouse.down(); await sleep(200);
   for (let i = 1; i <= 12; i++) { await d.mouse.move(from.x + 30 + (to.x + to.width / 2 - from.x - 30) * i / 12, from.y + 8 + (to.y + 40 - from.y - 8) * i / 12); await sleep(40); }
