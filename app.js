@@ -360,7 +360,7 @@ function noteBack(cameFrom) {
   el.href = from;
   // On a phone the words "Back to" drop off so the pill stays clear of the header logo.
   const where = from.startsWith('#/board') ? 'board' : from.startsWith('#/admin') ? 'setup' : 'staff';
-  el.innerHTML = `\u2039 <span class="bl">Back to </span><span class="bw">${where}</span>`; el.setAttribute('aria-label', `Back to ${where}`);
+  el.innerHTML = `<span>\u2039 <span class="bl">Back to </span><span class="bw">${where}</span></span>`; el.setAttribute('aria-label', `Back to ${where}`);
 }
 // The Ivelisse Designs logo leads back to Events (the staff home), instead of a button on screen.
 let logoHref = null;
