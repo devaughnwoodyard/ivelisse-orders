@@ -1,0 +1,29 @@
+# Deploys the texting code (Cloud Functions) and the database/storage rules to Firebase
+# after the tests pass on main. The website itself is GitHub Pages and updates on merge.
+# Needs one repo secret: FIREBASE_SERVICE_ACCOUNT (the JSON key of a Google Cloud service account).
+name: deploy firebase
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+concurrency: firebase-deploy
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Deploy functions and rules
+        run: npx --yes firebase-tools@15 deploy --only functions,firestore:rules,storage --project ivelisse-board --non-interactive --force

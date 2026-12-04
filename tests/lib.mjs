@@ -84,6 +84,7 @@ export const PIN = '4321';
 export async function wipe() {
   await fetch('http://127.0.0.1:8080/emulator/v1/projects/ivelisse-board/databases/(default)/documents', { method: 'DELETE' });
 }
+const dayFromToday = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export async function seed() {
   await wipe();
   await adb.doc('staff/' + MGR).set({ ok: true }); await adb.doc('staff/owner@example.com').set({ ok: true });
@@ -92,7 +93,10 @@ export async function seed() {
   await adb.doc('config/followup').set({ link: 'https://maps.app.goo.gl/zyrToGerBpppPteV8' });
   for (const d of fx.photos) { const { id, ...r } = d; await adb.doc('photos/' + id).set(fix(r)); }
   for (const e of fx.events) {
-    const { id, public: pub, ...r } = e; await adb.doc('events/' + id).set(fix(r));
+    const { id, public: pub, ...r } = e;
+    // Dates follow today, so "nearest event first" never flips as the calendar moves: TikTok is today, Principal is in 6 days.
+    if (id === TT) r.date = dayFromToday(0); else if (id === PR) r.date = dayFromToday(6);
+    await adb.doc('events/' + id).set(fix(r));
     await adb.doc(`events/${id}/private/access`).set({ pin: PIN });
     for (const [did, x] of Object.entries(pub)) await adb.doc(`events/${id}/public/${did}`).set(fix(x));
   }

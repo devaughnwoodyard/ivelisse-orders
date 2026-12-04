@@ -188,6 +188,51 @@ await step('midform', async () => {
   await adb.doc('events/' + PR).update({ 'items.journal': true, 'items.bagtag': false });
   await S.c.close(); await mine.c.close();
 });
+// item limits, sold-out switch, text switches
+setArea('sold out and text switches');
+await step('stock', async () => {
+  const S = await fresh(); const q = S.p, E = adb.doc('events/' + PR), K = adb.doc(`events/${PR}/public/stock`);
+  await E.update({ 'items.journal': true, 'items.bagtag': true, soldOut: { journal: true } });
+  await open(q, PR);
+  ok('a piece marked sold out shows greyed with a sold-out strip', await until(async () => (await q.locator('.pcard.sold[data-item="journal"] .soldstrip').count()) === 1 && /sold out/i.test(await txt(q)), 5000), (await txt(q)).slice(0, 200));
+  ok('a sold-out piece cannot be picked', await q.locator('[data-item="journal"]').isDisabled());
+  ok('the form starts on a piece that is still available', (await q.getAttribute('[data-item="bagtag"]', 'aria-checked')) === 'true');
+  await E.update({ soldOut: {}, qty: { bagtag: 2 } }); await K.set({ counts: { bagtag: 2 } });
+  await q.reload(); await q.waitForSelector('[data-item]');
+  ok('reaching the quantity shows sold out, with no switch flipped', await until(async () => (await q.locator('.pcard.sold[data-item="bagtag"]').count()) === 1, 5000));
+  await K.set({ counts: { bagtag: 1 } });
+  ok('a spot freeing up un-greys it live, without a reload', await until(async () => (await q.locator('.pcard.sold').count()) === 0, 8000));
+  await K.set({ counts: { bagtag: 2 } });
+  ok('selling out live moves the pick off it', await until(async () => (await q.locator('.pcard.sold[data-item="bagtag"]').count()) === 1 && (await q.getAttribute('[data-item="journal"]', 'aria-checked')) === 'true', 8000));
+  await K.set({ counts: { bagtag: 0 } }); await E.update({ qty: { bagtag: 20 } }); await K.set({ counts: { bagtag: 17 } });
+  await q.reload(); await q.waitForSelector('[data-item]');
+  ok('3 of 20 left (15%): no almost-gone tag', (await q.locator('.lowtag').count()) === 0);
+  await K.set({ counts: { bagtag: 19 } });
+  ok('1 of 20 left (under 10%): "almost gone" strip shows live, top of the card', await until(async () => (await q.locator('.pcard.low[data-item="bagtag"] .lowtag').count()) === 1, 8000));
+  { const t = await q.locator('.lowtag').boundingBox(), ph = await q.locator('[data-item="bagtag"] .ph').boundingBox(), cd = await q.locator('[data-item="bagtag"]').boundingBox();
+    ok('the strip sits above the item photo, not over it', t && ph && t.y + t.height <= ph.y + 2 && t.x < cd.x + cd.width / 2, JSON.stringify([t, ph])); }
+  ok('the strip says Almost gone, with no count', (await q.locator('.lowtag').innerText()).trim().toLowerCase() === 'almost gone');
+  ok('the strip uses the button color', await q.evaluate(() => getComputedStyle(document.querySelector('.lowtag')).backgroundColor === getComputedStyle(document.querySelector('#next')).backgroundColor));
+  ok('almost-gone card: no sideways scroll', await noHScroll(q), await overflowers(q));
+  await K.set({ counts: { bagtag: 20 } });
+  ok('at the limit it switches to sold out, not almost gone', await until(async () => (await q.locator('.pcard.sold[data-item="bagtag"]').count()) === 1 && (await q.locator('.lowtag').count()) === 0, 8000));
+  await K.set({ counts: { bagtag: 0 } }); await E.update({ qty: { journal: 3 } }); await K.set({ counts: { journal: 2 } });
+  await q.reload(); await q.waitForSelector('[data-item]'); await q.click('[data-item="journal"]'); await q.click('#next'); await q.fill('#nm', 'Last'); await q.click('#next');
+  await K.set({ counts: { journal: 3 } }); await q.click('#send'); await sleep(800);
+  ok('selling out by count mid-order stops the send with the sold-out message', /sold out/i.test(await q.innerText('#err').catch(() => '')) && !(await hashOrder(q)));
+  await E.update({ qty: { journal: 1, bagtag: 1 } }); await K.set({ counts: { journal: 1, bagtag: 1 } });
+  await q.reload(); await q.waitForSelector('[data-item]');
+  ok('everything sold out: says so and Personalize it stays off', await until(async () => /everything here is sold out/i.test(await txt(q)), 5000) && await q.locator('#next').isDisabled());
+  await E.update({ qty: {} }); await K.set({ counts: {} });
+  await E.update({ textPlacedOn: false, textReadyOn: false, thanksOn: false });
+  await q.reload(); await q.waitForSelector('#next'); await q.click('#next'); await q.fill('#nm', 'NoText'); await q.click('#next');
+  ok('all three texts off: the form does not ask for a phone number', (await q.locator('#ph').count()) === 0);
+  await E.update({ textReadyOn: true });
+  await q.reload(); await q.waitForSelector('#next'); await q.click('#next'); await q.fill('#nm', 'OneText'); await q.click('#next');
+  ok('only the ready text on: asks for a number and says up to 1 text', (await q.locator('#ph').count()) === 1 && /Up to 1 order text from/.test(await txt(q)), (await txt(q)).slice(-400));
+  await E.update({ textPlacedOn: true, thanksOn: true, soldOut: {}, 'items.journal': true, 'items.bagtag': false });
+  await S.c.close();
+});
 // offline
 setArea('bad signal');
 await step('offline', async () => {

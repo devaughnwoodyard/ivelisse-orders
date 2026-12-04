@@ -162,6 +162,16 @@ const offered = (ev, id) => !ev?.items || ev.items[id] === true;
 const choicesFor = (ev, it, g) => g.choices.filter(c => !(ev?.hidden || {})[`${it.id}/${g.id}/${c.id}`]);
 // Questions this event asks (an event can leave a question out without deleting it).
 const groupsFor = (ev, it) => it.groups.filter(g => !(ev?.hidden || {})[`${it.id}/${g.id}`]);
+// Stock: each event can cap how many of a piece it takes (optional) and mark a piece sold out by hand.
+// The order counts live in events/<id>/public/stock, kept by the server as orders come in.
+const limitOf = (ev, id) => { const n = Math.floor(+(ev?.qty || {})[id]); return n > 0 ? n : null; };
+const orderedOf = (stock, id) => +((stock?.counts || {})[id]) || 0;
+// Almost gone: a limit is set and fewer than 10% of it are left (but not sold out).
+const almostGone = (ev, stock, id) => { const lim = limitOf(ev, id); if (lim == null || soldOutOf(ev, stock, id)) return false; return (lim - orderedOf(stock, id)) < lim * 0.1; };
+const soldOutOf = (ev, stock, id) => !!(ev?.soldOut || {})[id] || (limitOf(ev, id) != null && orderedOf(stock, id) >= limitOf(ev, id));
+const stockRef = id => doc(db, 'events', id, 'public', 'stock');
+// Which of the three order texts this event sends. Each one has its own switch in event setup.
+const textsOn = ev => ({ placed: ev?.textPlacedOn !== false, ready: ev?.textReadyOn !== false, thanks: ev?.thanksOn !== false });
 const firstOpts = (ev, it) => Object.fromEntries(it.groups.map(g => [g.id, (choicesFor(ev, it, g)[0] || g.choices[0] || {}).id]));
 const pieceLabel = o => o.labels?.piece || pieceDef(o.item)?.it.label || o.item || '';
 function choiceLabels(o) { // [{ g: group label, c: choice label, id }]
@@ -348,7 +358,9 @@ function noteBack(cameFrom) {
   if (!from) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('a'); el.id = 'backpill'; el.className = 'backpill'; document.body.appendChild(el); }
   el.href = from;
-  el.textContent = from.startsWith('#/board') ? '\u2039 Back to board' : from.startsWith('#/admin') ? '\u2039 Back to setup' : '\u2039 Back to staff';
+  // On a phone the words "Back to" drop off so the pill stays clear of the header logo.
+  const where = from.startsWith('#/board') ? 'board' : from.startsWith('#/admin') ? 'setup' : 'staff';
+  el.innerHTML = `<span>\u2039 <span class="bl">Back to </span><span class="bw">${where}</span></span>`; el.setAttribute('aria-label', `Back to ${where}`);
 }
 // The Ivelisse Designs logo leads back to Events (the staff home), instead of a button on screen.
 let logoHref = null;
@@ -566,7 +578,12 @@ async function guestForm(eventId) {
   const menu = () => CAT.categories.map(c => ({ c, items: c.items.filter(it => offered(ev, it.id) && groupsFor(ev, it).every(g => choicesFor(ev, it, g).length)) })).filter(x => x.items.length);
   let cats = menu();
   const fonts = fontKeys(ev), maxc = maxChars(ev), nameLabel = ev.nameLabel || 'Personalization';
-  const st = { step: 1, cat: cats[0]?.c.id, item: null, opts: {}, name: '', font: fonts[0], phone: '', sending: false };
+  // Sold-out pieces stay on the menu, greyed out. Counts arrive live; until they do nothing shows sold out
+  // except pieces turned off by hand (the order still gets checked again on Send).
+  let stock = {};
+  const sold = id => soldOutOf(ev, stock, id);
+  const firstAvail = c => (c?.items || []).find(it => !sold(it.id)) || null;
+  const st = { step: 1, cat: (cats.find(x => firstAvail(x)) || cats[0])?.c.id, item: null, opts: {}, name: '', font: fonts[0], phone: '', sending: false };
   const curCat = () => cats.find(x => x.c.id === st.cat);
   const curItem = () => curCat()?.items.find(it => it.id === st.item) || null;
   function setItem(id) {
@@ -574,7 +591,7 @@ async function guestForm(eventId) {
     // Keep choices that still apply when switching pieces (black stays black), else take the first offered one.
     st.opts = Object.fromEntries(groupsFor(ev, it).map(g => { const ch = choicesFor(ev, it, g); return [g.id, ch.some(c => c.id === st.opts[g.id]) ? st.opts[g.id] : ch[0].id]; }));
   }
-  if (cats[0]) setItem(cats[0].items[0].id);
+  if (curCat()) setItem(firstAvail(curCat())?.id);
   const order = () => ({ item: st.item, opts: st.opts, name: st.name, font: st.font });
   const submitKey = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())).replace(/-/g, '').slice(0, 20);
 
@@ -591,7 +608,7 @@ async function guestForm(eventId) {
   };
 
   function render() {
-    const it = curItem();
+    const it = curItem(), tx = textsOn(ev), nTexts = Object.values(tx).filter(Boolean).length;
     let body = '', bar = '';
     if (st.step === 1) {
       const items = curCat()?.items || [];
@@ -599,9 +616,10 @@ async function guestForm(eventId) {
         ${mineHTML()}
         ${cats.length > 1 ? `<fieldset><legend>what are we <em>making?</em></legend>${radios('cat', cats.map(x => [x.c.id, x.c.label]), st.cat, 'seg')}</fieldset>` : ''}
         <fieldset><legend>what are we personalizing?</legend>
-          <div class="pick ${smart(items.length)}" role="radiogroup" aria-label="Item">${items.map(p => `<button type="button" class="pcard" role="radio" aria-checked="${p.id === st.item}" data-item="${esc(p.id)}">
-            ${p.id === st.item ? '<span class="tick" aria-hidden="true">✓</span>' : ''}<span class="ph">${previewHTML(ev, { item: p.id, opts: firstOpts(ev, p), name: '' }, false)}</span><span class="chip">${esc(p.label.toLowerCase())}</span></button>`).join('') || '<p class="note">Nothing is on the menu yet.</p>'}</div></fieldset>`;
-      bar = `<button class="btn" id="next" type="button" ${it ? '' : 'disabled'}>Personalize it</button>`;
+          <div class="pick ${smart(items.length)}" role="radiogroup" aria-label="Item">${items.map(p => { const so = sold(p.id), low = almostGone(ev, stock, p.id); return `<button type="button" class="pcard ${so ? 'sold' : ''} ${low ? 'low' : ''}" role="radio" aria-checked="${!so && p.id === st.item}" ${so ? 'disabled aria-disabled="true"' : ''} data-item="${esc(p.id)}">
+            ${!so && p.id === st.item ? '<span class="tick" aria-hidden="true">✓</span>' : ''}${so ? '<span class="strip soldstrip">Sold out</span>' : ''}${low ? '<span class="strip lowtag">Almost gone</span>' : ''}<span class="ph">${previewHTML(ev, { item: p.id, opts: firstOpts(ev, p), name: '' }, false)}</span><span class="chip">${esc(p.label.toLowerCase())}</span></button>`; }).join('') || '<p class="note">Nothing is on the menu yet.</p>'}</div></fieldset>
+        ${items.length && items.every(p => sold(p.id)) ? `<p class="note" style="text-align:center">Everything here is sold out${cats.length > 1 ? '. Try another one above.' : '. Thanks for stopping by.'}</p>` : ''}`;
+      bar = `<button class="btn" id="next" type="button" ${it && !sold(it.id) ? '' : 'disabled'}>Personalize it</button>`;
     } else if (st.step === 2) {
       // A group with a single choice left is decided already; it still shows on the review step.
       const nameBlock = `<fieldset class="sect"><legend>personalize it</legend>
@@ -620,9 +638,9 @@ async function guestForm(eventId) {
           ${groupsFor(ev, it).map(g => `<div><dt>${esc(g.label)}</dt><dd>${esc(g.choices.find(c => c.id === st.opts[g.id])?.label || '')}</dd></div>`).join('')}
           <div><dt>Lettering</dt><dd>${esc(FONTS[st.font])}</dd></div>
           </dl></div>
-        <div class="optin"><label class="lbl" for="ph">Want a text when it's ready? <span>optional</span></label>
+        ${nTexts ? `<div class="optin"><label class="lbl" for="ph">${tx.ready ? "Want a text when it's ready?" : 'Want a text about your order?'} <span>optional</span></label>
           <input id="ph" class="phonefield" type="tel" inputmode="tel" autocomplete="tel" placeholder="Your phone number here" value="${esc(st.phone)}">
-          <p class="fine" style="text-align:center">Up to ${ev.thanksOn === false ? 2 : 3} order texts from Ivelisse Designs. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help. <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="sms-terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a></p></div>
+          <p class="fine" style="text-align:center">Up to ${nTexts} order text${nTexts === 1 ? '' : 's'} from Ivelisse Designs. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help. <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="sms-terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a></p></div>` : ''}
         <p class="err" id="err" role="alert"></p>`;
       bar = `<button class="btn sec" id="back" type="button">Back</button><button class="btn" id="send" type="button" ${st.sending ? 'disabled' : ''}>${st.sending ? 'Sending…' : 'Send for engraving'}</button>`;
     }
@@ -630,8 +648,8 @@ async function guestForm(eventId) {
     bind();
   }
   function bind() {
-    $app.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { st.cat = b.dataset.cat; setItem(curCat().items[0].id); render(); });
-    $app.querySelectorAll('[data-item]').forEach(b => b.onclick = () => { setItem(b.dataset.item); render(); });
+    $app.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { st.cat = b.dataset.cat; st.item = null; setItem(firstAvail(curCat())?.id); render(); });
+    $app.querySelectorAll('[data-item]').forEach(b => b.onclick = () => { if (!sold(b.dataset.item)) { setItem(b.dataset.item); render(); } });
     $app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.opts[b.dataset.g] = b.dataset.c; render(); });
     $app.querySelectorAll('[data-font]').forEach(b => b.onclick = () => { st.font = b.dataset.font; render(); });
     const nm = document.getElementById('nm');
@@ -649,7 +667,7 @@ async function guestForm(eventId) {
   }
   async function submit() {
     const name = st.name.trim().slice(0, maxc);
-    const phone = normPhone(st.phone);
+    const phone = textsOn(ev).placed || textsOn(ev).ready || textsOn(ev).thanks ? normPhone(st.phone) : '';
     if (phone === null) { document.getElementById('err').textContent = "That number doesn't look right. Texts go to US numbers only: use 10 digits, or leave it blank."; document.getElementById('ph')?.focus(); return; }
     const it = curItem();
     if (st.sending) return;
@@ -657,14 +675,16 @@ async function guestForm(eventId) {
     // Re-check the event is still taking orders and the piece and choices are still offered.
     // On weak signal this gives up after 2.5 s and sends anyway (the database refuses a closed event).
     try {
-      const s = await timeout(getDoc(doc(db, 'events', eventId)), 2500); const fresh = s.exists() ? s.data() : null;
-      if (fresh && (fresh.open === false || !offered(fresh, it.id) || groupsFor(fresh, it).some(g => !choicesFor(fresh, it, g).some(c => c.id === st.opts[g.id])))) { st.sending = false; render(); }
+      const [s, sk] = await timeout(Promise.all([getDoc(doc(db, 'events', eventId)), getDoc(stockRef(eventId)).catch(() => null)]), 2500); const fresh = s.exists() ? s.data() : null;
+      if (sk && sk.exists()) stock = sk.data();
+      const gone = f => !offered(f, it.id) || soldOutOf(f, stock, it.id) || groupsFor(f, it).some(g => !choicesFor(f, it, g).some(c => c.id === st.opts[g.id]));
+      if (fresh && (fresh.open === false || gone(fresh))) { st.sending = false; render(); }
       if (fresh && fresh.open === false) { document.getElementById('err').textContent = 'Orders just closed for this event.'; return; }
-      if (fresh && (!offered(fresh, it.id) || groupsFor(fresh, it).some(g => !choicesFor(fresh, it, g).some(c => c.id === st.opts[g.id])))) {
+      if (fresh && gone(fresh)) {
         document.getElementById('err').textContent = 'That just sold out. Pick another and your name will carry over.';
         // Rebuild the menu from the event as it is now, so the item that just went away is not offered again.
         ev = fresh; cats = menu(); if (!curCat()) st.cat = cats[0]?.c.id;
-        if (curItem()) setItem(st.item); else if (curCat()) setItem(curCat().items[0].id); else st.item = null;
+        if (curItem() && !sold(st.item)) setItem(st.item); else if (curCat()) { st.item = null; setItem(firstAvail(curCat())?.id); } else st.item = null;
         st.step = 1; setTimeout(render, 1600); return;
       }
     } catch (e) { /* weak or no signal: the order still queues on the phone */ }
@@ -686,6 +706,14 @@ async function guestForm(eventId) {
   // A photo arriving mid-typing only swaps the preview, so the name field keeps focus.
   photoRerender = () => { if (document.activeElement?.id === 'nm') { const pv = document.getElementById('pv'); if (pv) pv.innerHTML = previewHTML(ev, order()); } else render(); };
   render();
+  // Live counts: a piece that sells out greys out on the first screen. Further along, Send checks again.
+  unsubs.push(onSnapshot(stockRef(eventId), s => {
+    stock = s.exists() ? s.data() : {};
+    if (st.step !== 1 || st.sending) return;
+    if (st.item && sold(st.item)) { st.item = null; setItem(firstAvail(curCat())?.id); }
+    else if (!st.item) setItem(firstAvail(curCat())?.id);
+    render();
+  }, () => {}));
 }
 
 // ---------- guest status ----------
@@ -940,11 +968,12 @@ function showTextSim(ev, order, pos, link) {
   const linkA = u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`;
   const card = (title, domain, hero) => `<div class="ims-card"><div class="hero">${hero}</div><div class="meta"><div class="t">${esc(title)}</div><div class="d">${esc(domain)}</div></div></div>`;
   // Each step: a centered timestamp (optional) and the bubbles that arrive together.
+  const on = textsOn(ev);
   const steps = [
-    { meta: `<b>Text Message</b><br>${stamp(at(0))}`, items: [
-      `Ivelisse Designs: Thanks, ${esc(name)}! Your ${esc(piece)} order is in and you're #${line} in line. Reply STOP to opt out, HELP for help.`] },
-    { meta: `${stamp(at(18))}`, items: [`Ivelisse Designs: ${esc(name)}, your ${esc(piece)} is ready! Pick it up ${esc(pick)}. Reply STOP to opt out.`] },
-    ...(ev?.thanksOn === false ? [] : [{ meta: `${stamp(thanksAt)}`, items: [
+    ...(!on.placed ? [] : [{ meta: `<b>Text Message</b><br>${stamp(at(0))}`, items: [
+      `Ivelisse Designs: Thanks, ${esc(name)}! Your ${esc(piece)} order is in and you're #${line} in line. Reply STOP to opt out, HELP for help.`] }]),
+    ...(!on.ready ? [] : [{ meta: `${stamp(at(18))}`, items: [`Ivelisse Designs: ${esc(name)}, your ${esc(piece)} is ready! Pick it up ${esc(pick)}. Reply STOP to opt out.`] }]),
+    ...(!on.thanks ? [] : [{ meta: `${stamp(thanksAt)}`, items: [
       `Ivelisse Designs: Hi ${esc(name)}, the @ivelissedesigns team hopes you're enjoying your ${esc(piece)}! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!<br>${linkA(follow)}<br><br>Reply STOP to opt out.`,
       { card: card('Ivelisse Designs', follow.replace(/^https?:\/\//, '').split('/')[0], `<img src="${FOLLOW_IMG}" alt="" style="width:100%;height:100%;object-fit:cover">`) }] }])
   ];
@@ -1287,7 +1316,7 @@ const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date ||
 // The parts of an event's setup that carry over to the next one.
 const setupFrom = src => ({ engravers: [...(src.engravers || [])], pickupNote: src.pickupNote || 'at the engraving table',
   items: Object.fromEntries(allPieces().map(({ it }) => [it.id, offered(src, it.id)])), hidden: dropHidden(src.hidden),
-  ...(src.maxChars ? { maxChars: src.maxChars } : {}), ...(src.followLink ? { followLink: src.followLink } : {}), ...(src.thanksOn === false ? { thanksOn: false } : {}), ...(src.theme ? { theme: { ...src.theme } } : {}), ...(src.nameLabel ? { nameLabel: src.nameLabel } : {}), ...(Array.isArray(src.fonts) ? { fonts: [...src.fonts] } : {}),
+  ...(src.maxChars ? { maxChars: src.maxChars } : {}), ...(src.followLink ? { followLink: src.followLink } : {}), ...(src.thanksOn === false ? { thanksOn: false } : {}), ...(src.textPlacedOn === false ? { textPlacedOn: false } : {}), ...(src.textReadyOn === false ? { textReadyOn: false } : {}), ...(src.qty ? { qty: { ...src.qty } } : {}), ...(src.theme ? { theme: { ...src.theme } } : {}), ...(src.nameLabel ? { nameLabel: src.nameLabel } : {}), ...(Array.isArray(src.fonts) ? { fonts: [...src.fonts] } : {}),
   ...(Array.isArray(src.blockOrder) ? { blockOrder: [...src.blockOrder] } : {}), ...(src.preview === false ? { preview: false } : {}) });
 
 // ---------- branding images ----------
@@ -1488,7 +1517,7 @@ async function adminPage() {
 // The event's menu, top-down: category → piece → question → choice. Tap a row to open its branch and edit
 // names right on it. Switches turn a piece or a choice on or off for this event only; names, photos and
 // anything added or deleted are shared by every event. Photos come straight from the camera roll.
-function menuTree(cat, { changed, rerender, st }) {
+function menuTree(cat, { changed, rerender, st, stockNow = () => ({}) }) {
   // Step 3 is the guest form itself. Tap a word to rename it, tap a piece or choice for its options,
   // tap × to delete (with Undo), tap a dashed + to add. "Off" applies to this event only; everything
   // else is shared by every event. A question shows color dots when its choices have colors.
@@ -1537,7 +1566,7 @@ function menuTree(cat, { changed, rerender, st }) {
       <div class="gcats">${cats.map((x, i) => `<span class="gcat ${i === sc ? 'sel' : ''}" data-cat="${i}">${ed('data-catname', i, x.label, 'Category')}${x_('data-delcat', i, x.label || 'category')}</span>`).join('')}</div>` : ''}
       ${c ? `<div class="glegend"><span class="gstep">1</span>what are we personalizing?</div>
       <div class="gpick ${smart(c.items.filter(p => p._on || p._new).length + 1)}">${c.items.map((p, i) => !(p._on || p._new) ? '' : `<div class="gpc ${i === sp ? 'sel' : ''} ${p._on ? '' : 'off'} ${focus?.t === 'piece' && i === sp ? 'focus' : ''}" data-piece="${i}">
-          ${p._on ? x_('data-delpiece', i, p.label || 'item') : `<button type="button" class="gx gaddback" data-delpiece="${i}" aria-label="Add ${esc(p.label)} back to this event">+</button>`}<div class="gph">${img(keyIf(p)) || drawFor(p)}</div>${ed('data-pname', i, p.label, 'Name this item')}${p._on ? '' : '<small class="goff">off at this event</small>'}</div>`).join('')}
+          ${p._on ? x_('data-delpiece', i, p.label || 'item') : `<button type="button" class="gx gaddback" data-delpiece="${i}" aria-label="Add ${esc(p.label)} back to this event">+</button>`}<div class="gph">${img(keyIf(p)) || drawFor(p)}</div>${ed('data-pname', i, p.label, 'Name this item')}${p._on ? stockTag(p) : '<small class="goff">off at this event</small>'}</div>`).join('')}
         <button type="button" class="gpc gplus" data-addpiece>+ Add an item</button></div>
       ${c.items.some(p => !p._on && !p._new) ? `<div class="gback"><span>Not at this event:</span>${c.items.map((p, i) => p._on || p._new ? '' : `<button type="button" class="gbackbtn" data-addback="${i}">+ ${esc(p.label)}</button>`).join('')}</div>` : ''}` : ''}
       ${it ? `<p class="hint gorder">Drag <b>⠿</b> to change the order guests see these in. The item always comes first.</p>
@@ -1546,6 +1575,16 @@ function menuTree(cat, { changed, rerender, st }) {
 ` : ''}
     </div></div>`;
   }
+  // Sold out (by hand or by count), or how many are left when there's a limit.
+  const ordered = it => it._new ? 0 : orderedOf(stockNow(), it.id);
+  const stockTag = it => { const lim = +it._qty || 0, n = ordered(it);
+    if (it._sold || (lim && n >= lim)) return '<small class="gsold">sold out</small>';
+    return lim ? `<small class="goff">${lim - n} of ${lim} left</small>` : ''; };
+  const stockBox = it => { const lim = +it._qty || 0, n = ordered(it);
+    return `<div class="gstock"><label class="lbl" for="g-qty">How many for this event <span>optional</span></label>
+      <input id="g-qty" type="number" min="1" max="9999" inputmode="numeric" placeholder="No limit" data-qty value="${lim || ''}">
+      <small class="hint" id="g-qtyhint">${n} ordered so far${lim ? ` · ${Math.max(0, lim - n)} left` : ''}. Leave blank for no limit. Guests see sold out once orders reach this number.</small>
+      <label class="pvtog"><span class="sw2"><input type="checkbox" data-sold ${it._sold ? 'checked' : ''}><i></i></span><span><b>Sold out</b><small>${it._sold ? 'On: guests see it greyed out and can\'t order it.' : 'Turn on to stop orders for this item right now.'}</small></span></label></div>`; };
   function panel() {
     const it = P();
     if (!focus || !it) return `<div class="gpanel"><h4>options</h4><p class="hint" style="margin:0">Tap an item or a choice to see its options here.</p></div>`;
@@ -1555,6 +1594,7 @@ function menuTree(cat, { changed, rerender, st }) {
     if (focus.t === 'piece') return `<div class="gpanel"><h4>${ed('data-ptitle', sp, it.label, 'Name this item')}${shut}</h4>
       <label class="gdrop" data-drop="p:${ci}.${pi}"><span class="gdthumb">${img(keyIf(it)) || drawFor(it)}</span><span><b>${img(keyIf(it)) ? 'Change photo' : 'Add photo'}</b><small>Click to choose, drag one here, or paste with ⌘V</small></span><input type="file" accept="image/*,.heic,.heif" data-pfile="p:${ci}.${pi}"></label>
       ${adj(keyIf(it))}
+      ${it._on ? stockBox(it) : ''}
       <button type="button" class="btn out" data-act="toggle">${it._on ? 'Remove from this event' : 'Add back to this event'}</button>
       <button type="button" class="btn out" data-act="dup">Duplicate</button>
       <div class="gmove"><button type="button" class="btn out" data-act="up" ${sp === 0 ? 'disabled' : ''}>‹ Earlier</button><button type="button" class="btn out" data-act="down" ${sp === C().items.length - 1 ? 'disabled' : ''}>Later ›</button></div>
@@ -1668,6 +1708,13 @@ function menuTree(cat, { changed, rerender, st }) {
     const col = s.querySelector('[data-color]'); if (col) col.oninput = () => { const x = P().groups[focus.q].choices[focus.x]; x.color = col.value; changed(true); const sw = document.querySelector(`.gb [data-ch="${focus.q}.${focus.x}"] b`); if (sw) sw.style.background = col.value; else rerender(); };
     const pt = s.querySelector('[data-ptitle]'); if (pt) { pt.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); pt.blur(); } };
       pt.oninput = () => { P().label = pt.textContent.trim(); changed(true); const m = document.querySelector(`.gb [data-pname="${sp}"]`); if (m) m.textContent = pt.textContent.trim(); }; }
+    const qty = s.querySelector('[data-qty]'); if (qty) {
+      const it = P(), hint = () => { const lim = +it._qty || 0, n = ordered(it), h = s.querySelector('#g-qtyhint'); if (h) h.textContent = `${n} ordered so far${lim ? ` · ${Math.max(0, lim - n)} left` : ''}. Leave blank for no limit. Guests see sold out once orders reach this number.`; };
+      qty.oninput = () => { const v = Math.floor(+qty.value); it._qty = v > 0 ? Math.min(v, 9999) : ''; hint(); changed(false); };
+      qty.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); qty.blur(); } };
+      qty.onchange = () => { const t = document.querySelector(`.gb [data-piece="${sp}"]`); if (t) { t.querySelectorAll('.gsold,.goff').forEach(e => e.remove()); t.insertAdjacentHTML('beforeend', stockTag(it)); } };
+    }
+    const so = s.querySelector('[data-sold]'); if (so) so.onchange = () => { P()._sold = so.checked; changed(false); rerender(); };
     s.querySelectorAll('[data-adjust]').forEach(b => b.onclick = () => adjust(b.dataset.adjust));
     s.querySelectorAll('[data-droppic]').forEach(b => b.onclick = () => dropPhoto(b.dataset.droppic));
     s.querySelectorAll('[data-pfile]').forEach(inp => inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) savePhoto(inp.dataset.pfile, f); inp.value = ''; });
@@ -1732,12 +1779,14 @@ function menuTree(cat, { changed, rerender, st }) {
   // Gives new things their ids, then returns the shared catalog plus this event's on/off maps.
   function finalize() {
     const catIds = new Set(cat.categories.filter(c => !c._new).map(c => c.id)), pIds = pieceIds();
-    const items = {}, hidden = {};
+    const items = {}, hidden = {}, qty = {}, soldOut = {};
     const clean = cat.categories.map(c => {
       if (c._new) { c.id = uniq(c.label, catIds, 'category'); delete c._new; }
       return { id: c.id, label: c.label.trim(), items: c.items.map(it => {
         if (it._new) { it.id = uniq(it.label, pIds, 'piece'); delete it._new; }
         items[it.id] = !!it._on;
+        if (+it._qty > 0) qty[it.id] = +it._qty;
+        if (it._sold) soldOut[it.id] = true;
         const gIds = new Set(it.groups.filter(g => !g._new).map(g => g.id));
         return { id: it.id, label: it.label.trim(), material: (it.material || '').trim(), preview: it.preview || 'card', groups: it.groups.map(g => {
           if (g._new) { g.id = uniq(g.label, gIds, 'option'); delete g._new; }
@@ -1748,9 +1797,15 @@ function menuTree(cat, { changed, rerender, st }) {
             if (x._off) hidden[`${it.id}/${g.id}/${x.id}`] = true;
             return { id: x.id, label: x.label.trim(), ...(sw ? { color: x.color || '#cccccc' } : {}) }; }) }; }) }; }) };
     });
-    return { clean, items, hidden };
+    return { clean, items, hidden, qty, soldOut };
   }
-  return { html, bind, problem, finalize };
+  // Counts changed on the server: refresh the item tags and the open item's numbers without a redraw.
+  function stockChanged() {
+    const c = C(); if (!c || !document.querySelector('.gb')) return;
+    c.items.forEach((p, i) => { const t = document.querySelector(`.gb [data-piece="${i}"]`); if (t && p._on) { t.querySelectorAll('.gsold,.goff').forEach(e => e.remove()); t.insertAdjacentHTML('beforeend', stockTag(p)); } });
+    const h = document.querySelector('#g-qtyhint'), it = P(); if (h && it) { const lim = +it._qty || 0, n = ordered(it); h.textContent = `${n} ordered so far${lim ? ` · ${Math.max(0, lim - n)} left` : ''}. Leave blank for no limit. Guests see sold out once orders reach this number.`; }
+  }
+  return { html, bind, problem, finalize, stockChanged };
 }
 
 async function setupPage(eventId) {
@@ -1766,7 +1821,7 @@ async function setupPage(eventId) {
   const readFollow = async (a, b) => { const f = await getDoc(a); if (!f.exists()) return false; followOrig = f.data().orig || f.data().img || null; followFit = f.data().fit || null; const g = await getDoc(b); followImg = g.exists() ? (g.data().img || null) : followOrig; return true; };
   try { const l = await getDoc(lastFollowRef()); lastLink = l.exists() ? (l.data().link || '') : ''; } catch (e) {}
   try { if (!(await readFollow(followRef(eventId), followImgRef(eventId)))) await readFollow(lastFollowRef(), lastFollowImgRef()); } catch (e) {}
-  const st = { theme: themeOf(ev), thanksOn: ev.thanksOn !== false, followLink: reviewLink(ev.followLink || lastLink), preview: ev.preview !== false, name: ev.name || '', date: ev.date || '', open: ev.open !== false, engravers: [...(ev.engravers || [])], pickupNote: ev.pickupNote || 'at the engraving table', pin: savedPin,
+  const st = { theme: themeOf(ev), thanksOn: ev.thanksOn !== false, textPlacedOn: ev.textPlacedOn !== false, textReadyOn: ev.textReadyOn !== false, followLink: reviewLink(ev.followLink || lastLink), preview: ev.preview !== false, name: ev.name || '', date: ev.date || '', open: ev.open !== false, engravers: [...(ev.engravers || [])], pickupNote: ev.pickupNote || 'at the engraving table', pin: savedPin,
     maxChars: maxChars(ev), nameLabel: ev.nameLabel || '', fonts: fontKeys(ev), blockOrder: [...(ev.blockOrder || [])] };
   // Working copy of the menu, carrying this event's on/off switches.
   const cat = JSON.parse(JSON.stringify(CAT));
@@ -1777,7 +1832,7 @@ async function setupPage(eventId) {
     DETAIL().choices.forEach(d => { if (!g.choices.some(x => x.id === d.id)) { g.choices.push({ ...d }); embAdded = true; } });
     g.choices.forEach(x => { if (x.id === 'none' && x.label === 'Name only') { x.label = 'None'; embAdded = true; } });
   }));
-  cat.categories.forEach(c => { c._open = true; c.items.forEach(it => { it._on = offered(ev, it.id); it.groups.forEach(g => { g._hid = (ev.hidden || {})[`${it.id}/${g.id}`] === true; }); it.groups.forEach(g => g.choices.forEach(x => { x._off = (ev.hidden || {})[`${it.id}/${g.id}/${x.id}`] === true; })); }); });
+  cat.categories.forEach(c => { c._open = true; c.items.forEach(it => { it._on = offered(ev, it.id); it._qty = limitOf(ev, it.id) || ''; it._sold = !!(ev.soldOut || {})[it.id]; it.groups.forEach(g => { g._hid = (ev.hidden || {})[`${it.id}/${g.id}`] === true; }); it.groups.forEach(g => g.choices.forEach(x => { x._off = (ev.hidden || {})[`${it.id}/${g.id}/${x.id}`] === true; })); }); });
   const keys = cat.categories.flatMap(c => c.items.flatMap(it => [it.id, ...(it.groups[0]?.choices || []).map(x => `${it.id}_${x.id}`)]));
   await Promise.all(keys.filter(k => photoLib[k] === undefined).map(k => fetchPhoto(k).then(s => takePhoto(k, s)).catch(() => { photoLib[k] = null; })));
   photoRerender = null; setPov(null);
@@ -1791,7 +1846,9 @@ async function setupPage(eventId) {
   const markDirty = () => { dirty = true; editSeq++; status('Saving soon…'); const s = document.getElementById('save'); if (s) s.disabled = false;
     clearTimeout(autoTimer); autoTimer = setTimeout(() => save(true), 1200); };
   unsubs.push(() => clearTimeout(autoTimer));
-  const tree = menuTree(cat, { changed: shared => { if (shared) catDirty = true; markDirty(); }, rerender: id => render(id), st });
+  let stockNow = {};
+  const tree = menuTree(cat, { changed: shared => { if (shared) catDirty = true; markDirty(); }, rerender: id => render(id), st, stockNow: () => stockNow });
+  unsubs.push(onSnapshot(stockRef(eventId), s => { stockNow = s.exists() ? s.data() : {}; tree.stockChanged(); }, () => {}));
 
   const chipsHTML = () => st.engravers.map((e, i) => `<span>${esc(e)}<button type="button" data-rm="${i}" aria-label="Remove ${esc(e)}">×</button></span>`).join('') || '<em class="note">No staff yet.</em>';
   const brandPreview = () => `<div class="phonebox" aria-label="Preview of a guest page" style="--band:${st.theme.band};--onband:${onBand(st.theme.band)};--ink:${st.theme.ink}"><div class="pb-band">${['tl', 'tr'].map(k => brand[k] ? `<button type="button" class="bbox ${k}" data-pbk="${k}" aria-label="Adjust ${k === 'tl' ? 'top left' : 'top right'} image">${brandImg(brand, k)}</button>` : `<span class="bbox ${k} bempty" aria-hidden="true"></span>`).join('')}<button type="button" class="bbox tc" data-pbk="tc" aria-label="Top center logo">${brand.tc ? brandImg(brand, 'tc') : `<img class="bcontain" src="${STEPH_LOGO}" alt="">`}</button><div class="ev">${esc(savedName)}</div></div>
@@ -1853,8 +1910,11 @@ async function setupPage(eventId) {
           <button type="button" role="radio" aria-checked="${st.open}" data-open="1"><b>Open (live)</b><small>Shows on Events and the client link. Guests order. PIN works.</small></button>
           <button type="button" role="radio" aria-checked="${!st.open}" data-open="0"><b>Closed</b><small>Hidden everywhere. PIN stops working. New events start here.</small></button></div></section>
 
-      <section class="card step"><h2><span class="n">7</span>thank-you text</h2>
-        <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-thanks" ${st.thanksOn ? 'checked' : ''}><i></i></span><span><b>Send a thank-you text</b><small>${st.thanksOn ? 'On: goes out at 9 AM the morning after the event to guests who asked for texts.' : 'Off: guests only get the order and ready texts.'}</small></span></label>
+      <section class="card step"><h2><span class="n">7</span>texts</h2>
+        <p class="hint">Guests who leave a phone number get the texts switched on here. Turn all three off and the form stops asking for a number.</p>
+        <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-tplaced" ${st.textPlacedOn ? 'checked' : ''}><i></i></span><span><b>1. Order placed</b><small>${st.textPlacedOn ? 'On: right after they order, with their place in line.' : 'Off: no text when they order.'}</small></span></label>
+        <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-tready" ${st.textReadyOn ? 'checked' : ''}><i></i></span><span><b>2. Ready for pickup</b><small>${st.textReadyOn ? 'On: when staff move it to Ready, with the pickup spot.' : 'Off: no text when it\'s ready.'}</small></span></label>
+        <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-thanks" ${st.thanksOn ? 'checked' : ''}><i></i></span><span><b>3. Thank-you</b><small>${st.thanksOn ? 'On: 9 AM the morning after the event, with the link and picture below.' : 'Off: no thank-you text.'}</small></span></label>
         <div class="fwrap ${st.thanksOn ? '' : 'off'}">
         <div class="field"><label class="lbl" for="s-follow">Link in the text</label><input id="s-follow" type="url" value="${esc(st.followLink)}" placeholder="${FOLLOW_URL}"></div>
         <div class="bslot2 fslot"><div class="bthumb fthumb"><img src="${esc(followImg || FOLLOW_IMG)}" alt=""></div>
@@ -1909,6 +1969,7 @@ async function setupPage(eventId) {
       onSave: async fit => { await saveFollow(followOrig, fit); toast('Picture framed'); } });
     const setFollowImg = async v => { try { await saveFollow(v, v ? { z: 1, x: 0, y: 0 } : null); toast(v ? 'Picture saved' : 'Picture removed'); if (v) adjustFollow(); } catch (err) { toast('Could not save: ' + (err.code || err.message)); } };
     const th = document.getElementById('s-thanks'); if (th) th.onchange = () => { st.thanksOn = th.checked; markDirty(); render(); };
+    [['s-tplaced', 'textPlacedOn'], ['s-tready', 'textReadyOn']].forEach(([id, k]) => { const t = document.getElementById(id); if (t) t.onchange = () => { st[k] = t.checked; markDirty(); render(); }; });
     const fadj = document.getElementById('s-fadj'); if (fadj) fadj.onclick = adjustFollow;
     const fi = document.getElementById('s-fimg'); if (fi) fi.onchange = async () => { const f = fi.files[0]; fi.value = ''; if (!f) return; toast('Saving picture…'); try { setFollowImg(await fileToJpeg(f)); } catch (e) { toast("That picture couldn't be read. Try a JPG or PNG."); } };
     const fz = document.querySelector('.fslot'); if (fz) { ['dragenter', 'dragover'].forEach(t => fz.addEventListener(t, e => { e.preventDefault(); fz.classList.add('over'); })); ['dragleave', 'drop'].forEach(t => fz.addEventListener(t, () => fz.classList.remove('over')));
@@ -2002,10 +2063,10 @@ async function setupPage(eventId) {
         if (busy) { stop(`${busy.engraver} has ${busy.name}'s piece. Move it before removing them.`); return; }
       }
       if (st.pin !== savedPin) { await setDoc(pinRef(eventId), { pin: st.pin, updatedAt: serverTimestamp() }); savedPin = st.pin; }
-      const { clean, items, hidden } = tree.finalize();
+      const { clean, items, hidden, qty, soldOut } = tree.finalize();
       if (catDirty) { await setDoc(doc(db, 'config', 'catalog'), { categories: clean, updatedAt: serverTimestamp(), by: user.email }); CAT = { categories: clean }; catLoading = Promise.resolve(); catDirty = false; }
       await updateDoc(doc(db, 'events', eventId), { name: st.name.trim(), date: st.date, pickupNote: st.pickupNote.trim() || 'at the engraving table', open: st.open, preview: st.preview,
-        engravers: st.engravers, items, hidden, maxChars: st.maxChars, nameLabel: st.nameLabel.trim(), thanksOn: st.thanksOn, theme: { ...st.theme }, followLink: st.followLink.trim() || FOLLOW_URL, fonts: st.fonts, blockOrder: st.blockOrder, updatedAt: serverTimestamp() });
+        engravers: st.engravers, items, hidden, qty, soldOut, maxChars: st.maxChars, nameLabel: st.nameLabel.trim(), thanksOn: st.thanksOn, textPlacedOn: st.textPlacedOn, textReadyOn: st.textReadyOn, theme: { ...st.theme }, followLink: st.followLink.trim() || FOLLOW_URL, fonts: st.fonts, blockOrder: st.blockOrder, updatedAt: serverTimestamp() });
       if ((st.followLink.trim() || FOLLOW_URL) !== lastLink) { try { await setDoc(lastFollowRef(), { link: st.followLink.trim() || FOLLOW_URL, updatedAt: serverTimestamp() }, { merge: true }); lastLink = st.followLink.trim() || FOLLOW_URL; } catch (e) {} }
       const headChanged = savedName !== st.name.trim() || savedOpen !== st.open;
       savedEngravers = [...st.engravers]; savedName = st.name.trim(); savedOpen = st.open;

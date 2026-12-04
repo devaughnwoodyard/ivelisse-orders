@@ -230,6 +230,7 @@ await step('back', async () => {
   ok('guests never see a Back button', await g.p.locator('#backpill').count() === 0);
   const ph = await fresh({ viewport: { width: 390, height: 844 } }); await signIn(ph.p, TT, 'Steph'); await ph.p.click('#bpov'); await ph.p.waitForSelector('#next');
   const pb = await ph.p.locator('#backpill').boundingBox(), lg = await ph.p.locator('.gband .bbox.tc, .gband .logo').first().boundingBox();
+  ok('on a phone the Back button is short ("‹ Board")', /^‹\s*Board$/.test((await ph.p.locator('#backpill').innerText()).trim()), await ph.p.locator('#backpill').innerText());
   ok('on a phone the Back button does not cover the header logo', pb && lg && (pb.x + pb.width <= lg.x || pb.y + pb.height <= lg.y), JSON.stringify([pb, lg]));
   ok('no sideways scroll with the Back button', await noHScroll(ph.p));
   await shot(ph.p, 'pov-back-phone'); await ph.c.close(); await g.c.close();

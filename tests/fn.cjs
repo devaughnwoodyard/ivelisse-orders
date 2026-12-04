@@ -60,5 +60,47 @@ const R = []; let area = ''; const ok = (n, c, d = '') => { R.push({ area, name:
   await db.doc('events/old-ev').set({ name: 'Old', date: yesterday, followLink: 'https://maps.app.goo.gl/zyrToGerBpppPteV8' }); await db.doc('events/old-ev/orders/a').set({ name: 'Q', status: 'done', phone: '+12145550402', textOptIn: true });
   sent = []; await fns.textThanks(); ok('an event saved with the old Google link is sent the clean review address, on its own line', sent.length === 1 && sent[0].Body.includes('\nhttps://orders.ivelissedesigns.com/review\n') && !/goo\.gl/.test(sent[0].Body), JSON.stringify(sent).slice(0, 400));
   const len = t ? t.Body.length : 0; ok(`thank-you text length is ${len} characters (2 SMS segments + picture = 1 MMS)`, len > 0 && len < 320);
+  area = 'text switches';
+  await db.doc('events/sw-ev').set({ name: 'Sw', date: today, textPlacedOn: false, textReadyOn: false, pickupNote: 'here' });
+  const SO = (id, d) => db.doc(`events/sw-ev/orders/${id}`).set({ name: 'Sam', item: 'gold', status: 'queue', phone: '+12145550501', textOptIn: true, ...d });
+  sent = []; await SO('a', {}); { const s = await db.doc('events/sw-ev/orders/a').get(); await fns.textOrderPlaced({ data: s, params: { eventId: 'sw-ev', orderId: 'a' } }); }
+  ok('order-placed text off: nothing sent', sent.length === 0, JSON.stringify(sent));
+  { const ref = db.doc('events/sw-ev/orders/a'); const b = await ref.get(); await ref.update({ status: 'done' }); const a = await ref.get(); await fns.textOrderReady({ data: { before: b, after: a }, params: { eventId: 'sw-ev', orderId: 'a' } }); }
+  ok('ready text off: nothing sent', sent.length === 0, JSON.stringify(sent));
+  await db.doc('events/sw-ev').update({ textReadyOn: true });
+  await SO('b', { status: 'progress' }); { const ref = db.doc('events/sw-ev/orders/b'); const b = await ref.get(); await ref.update({ status: 'done' }); const a = await ref.get(); await fns.textOrderReady({ data: { before: b, after: a }, params: { eventId: 'sw-ev', orderId: 'b' } }); }
+  ok('ready text back on: sent while order-placed stays off', sent.length === 1 && /is ready/.test(sent[0].Body), JSON.stringify(sent));
+  area = 'sold-out counts';
+  const ST = 'stock-ev'; await db.doc('events/' + ST).set({ name: 'Stock', date: today, qty: { tag: 3 } });
+  const wrote = async (id, before, after) => { const ref = db.doc(`events/${ST}/orders/${id}`); if (after) await ref.set(after); else await ref.delete();
+    const snap = d => d ? { exists: true, data: () => d } : { exists: false, data: () => undefined };
+    await fns.countStock({ data: { before: snap(before), after: snap(after) }, params: { eventId: ST, orderId: id } }); };
+  const cnt = async () => ((await db.doc(`events/${ST}/public/stock`).get()).data()?.counts) || {};
+  await wrote('s1', null, { item: 'tag', status: 'queue' }); await wrote('s2', null, { item: 'tag', status: 'queue' }); await wrote('s3', null, { item: 'cup', status: 'queue' });
+  let c = await cnt(); ok('new orders are counted per item', c.tag === 2 && c.cup === 1, JSON.stringify(c));
+  await wrote('s1', { item: 'tag', status: 'queue' }, { item: 'tag', status: 'progress', from: 'queue' }); await wrote('s1', { item: 'tag', status: 'progress' }, { item: 'tag', status: 'done', from: 'progress' });
+  await wrote('s1', { item: 'tag', status: 'done' }, { item: 'tag', status: 'removed', from: 'done' });
+  c = await cnt(); ok('finished and cleared from the board still counts', c.tag === 2, JSON.stringify(c));
+  await wrote('s2', { item: 'tag', status: 'queue' }, { item: 'tag', status: 'removed', from: 'queue' });
+  c = await cnt(); ok('taken off the board before it was started frees the spot', c.tag === 1, JSON.stringify(c));
+  await wrote('s2', { item: 'tag', status: 'removed', from: 'queue' }, { item: 'tag', status: 'queue', from: 'removed' });
+  c = await cnt(); ok('undo puts it back in the count', c.tag === 2, JSON.stringify(c));
+  await wrote('s3', { item: 'cup', status: 'queue' }, null);
+  c = await cnt(); ok('a deleted order leaves the count', c.cup === 0 && c.tag === 2, JSON.stringify(c));
+  area = 'order numbers';
+  const NE = 'num-ev'; await db.doc('events/' + NE).set({ name: 'Num', date: today });
+  const mk = async (id, d = {}) => { await db.doc(`events/${NE}/orders/${id}`).set({ name: id, item: 'gold', status: 'queue', ...d }); await fns.numberOrder({ data: await db.doc(`events/${NE}/orders/${id}`).get(), params: { eventId: NE, orderId: id } }); return (await db.doc(`events/${NE}/orders/${id}`).get()).data().num; };
+  const n1 = await mk('o1'), n2 = await mk('o2');
+  ok('orders get 1, 2 as they arrive, with no board open', n1 === 1 && n2 === 2, [n1, n2]);
+  ok('the counter the board uses is kept in step', (await db.doc(`events/${NE}/public/counter`).get()).data().n === 2);
+  await db.doc(`events/${NE}/orders/o2`).update({ num: 2 }); const again = await mk('o2', { num: 2 });
+  ok('an order that already has a number keeps it', again === 2);
+  await db.doc('events/old-num').set({ name: 'OldNum', date: today }); await db.doc('events/old-num/orders/a').set({ name: 'a', status: 'done', num: 7 });
+  await db.doc('events/old-num/orders/b').set({ name: 'b', status: 'queue' }); await fns.numberOrder({ data: await db.doc('events/old-num/orders/b').get(), params: { eventId: 'old-num', orderId: 'b' } });
+  ok('an event numbered before (no counter yet) continues after its highest number', (await db.doc('events/old-num/orders/b').get()).data().num === 8);
+  await Promise.all(['p1', 'p2', 'p3', 'p4', 'p5'].map(id => db.doc(`events/${NE}/orders/${id}`).set({ name: id, status: 'queue' })));
+  await Promise.all(['p1', 'p2', 'p3', 'p4', 'p5'].map(async id => fns.numberOrder({ data: await db.doc(`events/${NE}/orders/${id}`).get(), params: { eventId: NE, orderId: id } })));
+  const got = (await Promise.all(['p1', 'p2', 'p3', 'p4', 'p5'].map(async id => (await db.doc(`events/${NE}/orders/${id}`).get()).data().num))).sort((a, b) => a - b);
+  ok('5 orders at the same second get 5 different numbers', got.join() === '3,4,5,6,7', got.join());
   const f = R.filter(x => !x.pass); console.log(`\n== ${R.length - f.length}/${R.length} passed`); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
