@@ -356,7 +356,9 @@ function noteBack(cameFrom) {
   if (!from) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('a'); el.id = 'backpill'; el.className = 'backpill'; document.body.appendChild(el); }
   el.href = from;
-  el.textContent = from.startsWith('#/board') ? '\u2039 Back to board' : from.startsWith('#/admin') ? '\u2039 Back to setup' : '\u2039 Back to staff';
+  // On a phone the words "Back to" drop off so the pill stays clear of the header logo.
+  const where = from.startsWith('#/board') ? 'board' : from.startsWith('#/admin') ? 'setup' : 'staff';
+  el.innerHTML = `\u2039 <span class="bl">Back to </span><span class="bw">${where}</span>`; el.setAttribute('aria-label', `Back to ${where}`);
 }
 // The Ivelisse Designs logo leads back to Events (the staff home), instead of a button on screen.
 let logoHref = null;
