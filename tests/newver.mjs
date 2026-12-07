@@ -1,4 +1,4 @@
-// A new version is published while the app is open: staff and setup screens get the "update for my bb" pop-up,
+// A new version is published while the app is open: staff and setup screens get the "Update Available" pop-up,
 // guest pages don't, and Update loads the new version.
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -31,14 +31,14 @@ await step('publish', async () => {
   ok('no pop-up before anything is published', !(await popup(staff)));
   publish(901);
   await foreground(staff);
-  ok('staff screen shows "update for my bb" once a new version is published', await until(async () => /update for my bb/.test(await popup(staff)), 20000), await popup(staff));
+  ok('staff screen shows "Update Available" once a new version is published', await until(async () => /Update Available/.test(await popup(staff)), 20000), await popup(staff));
   await sleep(800);
   ok('guest order page never shows the pop-up', !(await popup(guest)));
   ok('guest page keeps working (still on the form)', await guest.locator('#next').count() === 1);
   await staff.click('dialog.update [data-later]');
   ok('Later closes it', !(await popup(staff)));
   await foreground(staff);
-  ok('it asks again when the app comes back on screen', await until(async () => /update for my bb/.test(await popup(staff)), 8000));
+  ok('it asks again when the app comes back on screen', await until(async () => /Update Available/.test(await popup(staff)), 8000));
   await staff.click('dialog.update [data-go]');
   ok('Update loads the new version', await until(async () => (await staff.title()) === 'VERSION 901', 10000), await staff.title());
   await sleep(1500);

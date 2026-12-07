@@ -2300,7 +2300,7 @@ async function photosPage() {
 
 // ---------- new version ready ----------
 // The home-screen app opens from its saved copy and downloads a new version in the background. When a new version has
-// downloaded (and the app already had an older one), staff and setup screens show a pop-up to load it. Guest pages
+// downloaded (and the app already had an older one), staff and setup screens show an "Update Available" pop-up to load it. Guest pages
 // never show it: a guest mid-order keeps their page, and their next visit gets the new version anyway.
 // The app checks for a new version on opening, when it comes back on screen, and every 5 minutes while open.
 let updateReady = false;
@@ -2308,7 +2308,7 @@ const guestScreen = () => /^#\/(e|o)\//.test(location.hash);
 function showUpdate() {
   if (!updateReady || guestScreen() || document.querySelector('dialog.update')) return;
   const d = document.createElement('dialog'); d.className = 'confirm update';
-  d.innerHTML = `<p>update for my bb</p><p class="unote">A new version of the app is ready.</p><div class="crow"><button type="button" class="btn out" data-later>Later</button><button type="button" class="btn" data-go>Update</button></div>`;
+  d.innerHTML = `<p>Update Available</p><div class="crow"><button type="button" class="btn out" data-later>Later</button><button type="button" class="btn" data-go>Update</button></div>`;
   document.body.appendChild(d);
   const close = () => { try { d.close(); } catch (e) {} d.remove(); };
   d.querySelector('[data-go]').onclick = () => { close(); location.reload(); };
