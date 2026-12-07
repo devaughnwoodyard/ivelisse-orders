@@ -108,6 +108,31 @@ const IG = `<a class="iglink" href="https://www.instagram.com/ivelissedesigns/" 
 
 // ---------- helpers ----------
 const $app = document.getElementById('app');
+// Live pages (board, guest form, status) redraw by changing only what's different instead of rebuilding the page.
+// Pictures don't reload, scroll and focus stay put, and nothing jumps when a new order or count arrives.
+// Nothing changed = nothing touched. A page built some other way (innerHTML) gets a full morph next time.
+function paint(el, html, force = false) {
+  if (!force && el._painted === html && el.firstChild && el.firstChild === el._paintedFirst) return;
+  if (!el.firstChild) el.innerHTML = html;
+  else { const t = document.createElement('template'); t.innerHTML = html; morphKids(el, t.content); }
+  el._painted = html; el._paintedFirst = el.firstChild;
+}
+const sameNode = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName &&
+  (a.nodeType !== 1 || (a.id === b.id && a.getAttribute('data-id') === b.getAttribute('data-id')));
+function morphKids(a, b) {
+  const an = [...a.childNodes], bn = [...b.childNodes];
+  bn.forEach((n, i) => { const o = an[i]; if (!o) a.appendChild(n); else if (sameNode(o, n)) morphNode(o, n); else a.replaceChild(n, o); });
+  for (let i = bn.length; i < an.length; i++) an[i].remove();
+}
+function morphNode(o, n) {
+  if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+  const keepOpen = o.tagName === 'DIALOG' && o.open;
+  for (const { name } of [...o.attributes]) if (!n.hasAttribute(name) && !(keepOpen && name === 'open')) o.removeAttribute(name);
+  for (const { name, value } of [...n.attributes]) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+  // A field someone is typing in keeps what they typed; others show the fresh value.
+  if ((o.tagName === 'INPUT' || o.tagName === 'TEXTAREA') && o !== document.activeElement) { const v = n.getAttribute('value') ?? n.textContent ?? ''; if (o.tagName === 'INPUT' && o.value !== v) o.value = v; }
+  if (o.tagName !== 'TEXTAREA') morphKids(o, n);
+}
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const shortId = id => id.slice(-4).toUpperCase();
 // Order number shown everywhere: 01, 02, … per event (set by the board); older orders without one keep their 4-letter code.
@@ -580,7 +605,7 @@ async function guestForm(eventId) {
   const fonts = fontKeys(ev), maxc = maxChars(ev), nameLabel = ev.nameLabel || 'Personalization';
   // Sold-out pieces stay on the menu, greyed out. Counts arrive live; until they do nothing shows sold out
   // except pieces turned off by hand (the order still gets checked again on Send).
-  let stock = {};
+  let stock = {}, stockSig = null;
   const sold = id => soldOutOf(ev, stock, id);
   const firstAvail = c => (c?.items || []).find(it => !sold(it.id)) || null;
   const st = { step: 1, cat: (cats.find(x => firstAvail(x)) || cats[0])?.c.id, item: null, opts: {}, name: '', font: fonts[0], phone: '', sending: false };
@@ -644,7 +669,7 @@ async function guestForm(eventId) {
         <p class="err" id="err" role="alert"></p>`;
       bar = `<button class="btn sec" id="back" type="button">Back</button><button class="btn" id="send" type="button" ${st.sending ? 'disabled' : ''}>${st.sending ? 'Sending…' : 'Send for engraving'}</button>`;
     }
-    $app.innerHTML = `<div class="page gpage step${st.step}">${head()}<main class="content">${body}</main>${st.step === 3 && brandBottom(brand) ? `<div class="bfoot">${brandBottom(brand)}</div>` : ''}<div class="bar">${bar}</div></div>`;
+    paint($app, `<div class="page gpage step${st.step}">${head()}<main class="content">${body}</main>${st.step === 3 && brandBottom(brand) ? `<div class="bfoot">${brandBottom(brand)}</div>` : ''}<div class="bar">${bar}</div></div>`);
     bind();
   }
   function bind() {
@@ -710,6 +735,9 @@ async function guestForm(eventId) {
   unsubs.push(onSnapshot(stockRef(eventId), s => {
     stock = s.exists() ? s.data() : {};
     if (st.step !== 1 || st.sending) return;
+    // Another guest's order bumps the counts; only redraw when a piece's sold-out / almost-gone strip changes.
+    const sig = allPieces().map(p => (sold(p.it.id) ? 's' : '') + (almostGone(ev, stock, p.it.id) ? 'l' : '')).join(',');
+    if (sig === stockSig && st.item && !sold(st.item)) return; stockSig = sig;
     if (st.item && sold(st.item)) { st.item = null; setItem(firstAvail(curCat())?.id); }
     else if (!st.item) setItem(firstAvail(curCat())?.id);
     render();
@@ -788,7 +816,7 @@ async function statusPage(eventId, orderId) {
             <div><dt>Order</dt><dd>${orderNo({ ...order, id: orderId })}</dd></div></dl></div>
         ${save}${live}<a class="btn out" href="#/e/${encodeURIComponent(eventId)}">Personalize another item</a>${brandBottom(brand)}</main>`;
     }
-    $app.innerHTML = `<div class="page">${html}</div>`;
+    paint($app, `<div class="page">${html}</div>`);
     const ann = document.getElementById('announce');
     if (ann && sig !== lastSig) ann.textContent = s === 'progress' ? `${order.engraver || 'Your engraver'} is customizing your ${pieceLabel(order).toLowerCase() || 'item'}.` : (pos >= 0 ? (pos === 0 ? "You're next." : `You're number ${pos + 1} in line. ${aheadText(pos)}.`) : "You're in line.");
     if (sig !== lastSig && lastSig && s === 'done') { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} document.title = '✓ Ready — Ivelisse'; }
@@ -1176,7 +1204,9 @@ async function boardPage(eventId) {
     return `<div class="rc" data-id="${o.id}"><button class="rmx" type="button" data-remove="${o.id}" aria-label="Remove ${esc(o.name)}'s order from the board">✕</button><div><div class="nm">${esc(o.name)} <span class="cd">#${orderNo(o)}</span></div><div class="ds">${esc(describe(ev, o))}${o.engraver ? ' • ' + esc(o.engraver) : ''}</div></div>
       <button class="pk2" type="button" data-picked="${o.id}">Picked up</button>${pendChip(o)}</div>`;
   }
-  function render() {
+  let force = false;
+  function render(again = false) {
+    if (again === true) force = true;
     if (dragging) return;
     if (!ev && evGone) { $app.innerHTML = `<div class="page"><main class="content"><h1>event not <em>found</em></h1><a class="btn out" href="#/">Back to Events</a></main></div>`; return; }
     if (!ev) { $app.innerHTML = `<div class="page"><p class="note" style="padding:40px">Loading board…</p></div>`; return; }
@@ -1185,7 +1215,7 @@ async function boardPage(eventId) {
     const n = { q: q.length, p: orders.filter(o => o.status === 'progress').length, r: ready.length, x: orders.filter(o => o.status === 'picked').length };
     // Pieces held by someone no longer on the event still need a home on screen.
     const names = [...staff(), ...new Set(orders.filter(o => o.status === 'progress' && o.engraver && !staff().includes(o.engraver)).map(o => o.engraver))];
-    $app.innerHTML = `<div class="boardpage">
+    paint($app, `<div class="boardpage">
       <header class="bh">${LOGO}<div><div class="t">${esc(ev.name)}</div><div class="sub">${esc(fmtDate(ev.date))}</div></div>
         <div class="k"><span><b>${n.q}</b>waiting</span><span><b>${n.p}</b>in progress</span><span><b>${n.x}</b>picked up</span>
           <button class="pu" id="openpk" type="button">Find by code ›</button><button class="pu clr" type="button" data-copylink="${esc(guestUrl(eventId))}">Copy order link</button><a class="pu clr" id="bpov" href="#/e/${encodeURIComponent(eventId)}">Client's POV</a><button class="pu clr" id="clr" type="button">Clear board</button>
@@ -1206,9 +1236,9 @@ async function boardPage(eventId) {
         <input class="find" id="find" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="4" value="${esc(qv)}">
         <div class="pk-list" id="pkl"></div>
         <p class="note" style="font-size:.8125rem;text-align:left">Picked up by mistake? Tap Undo on the message that appears.</p></div></dialog>
-    </div>`;
+    </div>`, force); force = false;
     bindBoard();
-    if (dlgOpen) { document.getElementById('pk').showModal(); renderPickup(); const f = document.getElementById('find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+    if (dlgOpen) { const pk = document.getElementById('pk'); if (!pk.open) pk.showModal(); renderPickup(); const f = document.getElementById('find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
   }
   const pickedUp = id => { move(id, 'picked'); toast(`#${orderNo(orders.find(x => x.id === id) || { id })} picked up`, { label: 'Undo', run: () => move(id, 'done', null, true) }); };
   function renderPickup() {
@@ -1248,15 +1278,18 @@ async function boardPage(eventId) {
     document.getElementById('find').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
     // On a phone the cards fill the screen, so a touch has to scroll the page first; dragging needs a longer hold.
     const phone = matchMedia('(max-width:820px)').matches;
-    document.querySelectorAll('.drop').forEach(el => new Sortable(el, {
+    // Cards and lanes now stay on screen between redraws, so each lane gets its drag handler once.
+    document.querySelectorAll('.drop').forEach(el => el._srt || (el._srt = new Sortable(el, {
       group: 'orders', animation: 150, delay: phone ? 350 : 120, delayOnTouchOnly: true, touchStartThreshold: phone ? 8 : 1, ...(phone ? { supportPointer: false } : {}), draggable: '.qc,.now,.rc', filter: 'button,.assign', preventOnFilter: false,
       onStart: () => { dragging = true; },
       onEnd: evt => {
         dragging = false;
         const id = evt.item.dataset.id, from = evt.from, to = evt.to;
-        if (from !== to) move(id, to.dataset.status, to.dataset.engraver || null); else render();
+        // The drag moved the card on screen itself; the next redraw puts every card back where the board says it is.
+        force = true;
+        if (from !== to) { move(id, to.dataset.status, to.dataset.engraver || null); setTimeout(() => { if (force) render(); }, 600); } else render();
       }
-    }));
+    })));
   }
   function move(id, status, engraver = null, undo = false) {
     const o = orders.find(x => x.id === id); if (!o) return;
@@ -1356,7 +1389,7 @@ const ADJ_CTX = {
   tr: { bg: 'var(--band)', html: '<img class="adjghost" src="logo.png" alt="" style="right:142%;top:-7%;width:98%"><i class="adjoff" style="left:116.7%"></i>' },
   bc: { bg: 'var(--cream)', html: '<i class="adjfield" style="left:-14%;right:-14%;bottom:150%;height:62%"></i><i class="adjline" style="left:-8%;right:-8%;bottom:118%"></i><i class="adjline" style="left:4%;right:4%;bottom:106%"></i><i class="adjbtn" style="left:-14%;right:-14%;top:132%;height:62%"></i>' },
   tc: { bg: 'var(--band)', html: '<i class="adjoff" style="right:150%"></i><i class="adjoff" style="left:150%"></i>' },
-  photo: { bg: '#2a2a2a', html: '' }
+  photo: { bg: '#ffffff', html: '' } // photos sit on white for guests, so frame them on white
 };
 // Header layout for adjusting the three top logos together, in % of the header width (matches .bbox in index.html):
 // [left, top, width, height]. The header shown is HDR_H wide-units tall.
@@ -1375,7 +1408,7 @@ function openAdjust({ src, fit, aspect = 1, title = 'Adjust', ctx = ADJ_CTX.phot
   let f = { z: 1, x: 0, y: 0, ...(fit || {}) };
   const hist = [{ ...f }]; let hi = 0;
   const d = document.createElement('dialog'); d.className = 'adj';
-  const fw = aspect >= 2.5 ? 80 : aspect > 1.2 ? 46 : 56, light = /cream/.test(ctx.bg);
+  const fw = aspect >= 2.5 ? 80 : aspect > 1.2 ? 46 : 56, light = /cream|#fff/.test(ctx.bg);
   // A top logo is framed in place inside a full header; other images get a frame centered on a plain stage.
   const frameOpen = ctx.header ? `<div class="adjhdr" style="aspect-ratio:${100 / HDR_H}">${ctx.html}<div class="adjframe inhdr" style="${ctx.at}">` : `<div class="adjframe" style="width:${fw}%;aspect-ratio:${aspect}">${ctx.html}`;
   d.innerHTML = `<div class="adjtop"><button type="button" class="btn out" data-undo>↶ Undo</button><b>${esc(title)}</b><button type="button" class="btn out" data-redo>Redo ↷</button></div>
@@ -2193,7 +2226,9 @@ async function fileToJpeg(file, max = 1400) {
   for (let i = 0; i < 6; i++) {
     const s = Math.min(1, size / Math.max(w, h));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    // JPEG has no see-through parts: a PNG with a clear background would turn black, so lay it on white first.
+    const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
     out = c.toDataURL('image/jpeg', 0.84);
     if (out.length < 850000) return out;
     size = Math.round(size * 0.82);

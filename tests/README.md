@@ -8,6 +8,7 @@ They run against a **private local copy** of the database (the Firebase emulator
 |---|---|
 | `client` | Order form and status page, phones down to 320 px, closing/sold-out mid-order, no signal |
 | `staff` | PIN sign-in, the board, two iPads, Clear board + Undo, offline moves, drag and drop |
+| `calm` | New orders update the board, order form and status page in place (no rebuild, scroll kept); see-through photos save on white |
 | `admin` | Event setup: access, new/copied events, menu builder, colors, QR, export, reuse |
 | `recheck` | Extra setup and copy checks |
 | `rules` | The database rules, as an outsider, PIN staff and a manager |
