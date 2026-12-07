@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
-const QUICK = [['rules'], ['fn'], ['client'], ['staff'], ['calm'], ['multi'], ['del'], ['recheck'], ['qa']];
+const QUICK = [['rules'], ['fn'], ['client'], ['staff'], ['calm'], ['newver'], ['multi'], ['del'], ['recheck'], ['qa']];
 const FULL = [...QUICK, ['admin'], ['signal'], ['load'], ['update'],
   ['client', 'webkit'], ['staff', 'webkit'], ['signal', 'webkit'], ['multi', 'webkit'], ['del', 'webkit']];
 const named = args.filter(a => !a.startsWith('--'));
