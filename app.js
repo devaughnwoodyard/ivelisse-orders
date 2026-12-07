@@ -1375,7 +1375,12 @@ const brandImg = (b, k) => { const f = b?.fit?.[k]; return f ? `<img class="pfit
 const brandCorners = b => ['tl', 'tr'].map(k => b?.[k] ? `<span class="bbox ${k}">${brandImg(b, k)}</span>` : '').join('');
 const brandBottom = b => b?.bc ? `<div class="bbottom"><span class="bbox bc">${brandImg(b, 'bc')}</span></div>` : '';
 const STEPH_LOGO = 'logo-steph.png';
-const brandTop = b => `<span class="bbox tc">${b?.tc ? brandImg(b, 'tc') : `<img class="bcontain" src="${STEPH_LOGO}" alt="Ivelisse Designs">`}</span>`;
+// The top center logo's box: 30% of the header wide (older setups), or wider once re-framed: 40% between the corner
+// images, or 64% when there are none. The width is saved with the framing (fit.w) so guests see what was framed.
+const tcW = b => [40, 64].includes(b?.fit?.tc?.w) ? b.fit.tc.w : 30;
+const tcCls = b => b?.tc && tcW(b) !== 30 ? ` w${tcW(b)}` : '';
+const tcRoom = b => (b?.tl || b?.tr) ? 40 : 64;
+const brandTop = b => `<span class="bbox tc${tcCls(b)}">${b?.tc ? brandImg(b, 'tc') : `<img class="bcontain" src="${STEPH_LOGO}" alt="Ivelisse Designs">`}</span>`;
 // Starting fit that shows the whole image inside a box of the given width/height ratio.
 async function containFit(src, aspect) {
   const im = new Image(); im.src = src; try { await im.decode(); } catch (e) { return { z: 1, x: 0, y: 0 }; }
@@ -1392,15 +1397,17 @@ const ADJ_CTX = {
   photo: { bg: '#ffffff', html: '' } // photos sit on white for guests, so frame them on white
 };
 // Header layout for adjusting the three top logos together, in % of the header width (matches .bbox in index.html):
-// [left, top, width, height]. The header shown is HDR_H wide-units tall.
-const HDR_H = 34, HDR_BOX = { tl: [4, 4, 24, 14], tr: [72, 4, 24, 14], tc: [35, 3, 30, 20] };
+// [left, top, width, height]. The header shown is HDR_H wide-units tall. The top center box's width varies (tcW).
+const HDR_H = 34, HDR_BOX = { tl: [4, 4, 24, 14], tr: [72, 4, 24, 14] };
+const tcBox = w => [(100 - w) / 2, 3, w, 20];
 // Adjusting one top logo shows the whole header: band color, the other logos as guests see them, and the event name.
-function headerCtx(brand, k, evName) {
+function headerCtx(brand, k, evName, band) {
   const at = ([l, t, w, h]) => `left:${l}%;top:${t / HDR_H * 100}%;width:${w}%;height:${h / HDR_H * 100}%`;
   const others = ['tl', 'tc', 'tr'].filter(x => x !== k).map(x => {
     const img = brand?.[x] ? brandImg(brand, x) : x === 'tc' ? `<img class="bcontain" src="${STEPH_LOGO}" alt="">` : '';
-    return img ? `<span class="adjslot" style="${at(HDR_BOX[x])}">${img}</span>` : `<span class="adjslot empty" style="${at(HDR_BOX[x])}"></span>`; }).join('');
-  return { header: true, bg: '#2b2522', at: at(HDR_BOX[k]), html: `${others}<span class="adjev">${esc(evName || 'your event')}</span>` };
+    const box = x === 'tc' ? tcBox(brand?.tc ? tcW(brand) : 30) : HDR_BOX[x];
+    return img ? `<span class="adjslot" style="${at(box)}">${img}</span>` : `<span class="adjslot empty" style="${at(box)}"></span>`; }).join('');
+  return { header: true, bg: '#2b2522', band, at: at(k === 'tc' ? tcBox(tcRoom(brand)) : HDR_BOX[k]), html: `${others}<span class="adjev">${esc(evName || 'your event')}</span>` };
 }
 // Canva-style framing: drag to move, pinch / scroll / slider to zoom, 3×3 grid, undo and redo.
 // The dimmed part outside the frame is kept with the image but never shown to guests.
@@ -1410,7 +1417,7 @@ function openAdjust({ src, fit, aspect = 1, title = 'Adjust', ctx = ADJ_CTX.phot
   const d = document.createElement('dialog'); d.className = 'adj';
   const fw = aspect >= 2.5 ? 80 : aspect > 1.2 ? 46 : 56, light = /cream|#fff/.test(ctx.bg);
   // A top logo is framed in place inside a full header; other images get a frame centered on a plain stage.
-  const frameOpen = ctx.header ? `<div class="adjhdr" style="aspect-ratio:${100 / HDR_H}">${ctx.html}<div class="adjframe inhdr" style="${ctx.at}">` : `<div class="adjframe" style="width:${fw}%;aspect-ratio:${aspect}">${ctx.html}`;
+  const frameOpen = ctx.header ? `<div class="adjhdr" style="aspect-ratio:${100 / HDR_H}${ctx.band ? `;background:${ctx.band}` : ''}">${ctx.html}<div class="adjframe inhdr" style="${ctx.at}">` : `<div class="adjframe" style="width:${fw}%;aspect-ratio:${aspect}">${ctx.html}`;
   d.innerHTML = `<div class="adjtop"><button type="button" class="btn out" data-undo>↶ Undo</button><b>${esc(title)}</b><button type="button" class="btn out" data-redo>Redo ↷</button></div>
     <div class="adjstage ${light ? 'light' : ''} ${ctx.header ? 'hdr' : ''}" style="background:${ctx.bg}">${frameOpen}<img class="pfit adjdim" src="${esc(src)}" alt=""><div class="adjclip"><img class="pfit" src="${esc(src)}" alt=""></div><div class="adjgrid" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>${ctx.header ? '</div>' : ''}</div>
     <label class="adjzoom"><span>Zoom <b data-zv>(100%)</b></span><input type="range" min="20" max="400" step="5" list="adjticks" data-zoom></label>
@@ -1930,7 +1937,7 @@ async function setupPage(eventId) {
   unsubs.push(onSnapshot(stockRef(eventId), s => { stockNow = s.exists() ? s.data() : {}; tree.stockChanged(); }, () => {}));
 
   const chipsHTML = () => st.engravers.map((e, i) => `<span>${esc(e)}<button type="button" data-rm="${i}" aria-label="Remove ${esc(e)}">×</button></span>`).join('') || '<em class="note">No staff yet.</em>';
-  const brandPreview = () => `<div class="phonebox" aria-label="Preview of a guest page" style="--band:${st.theme.band};--onband:${onBand(st.theme.band)};--ink:${st.theme.ink}"><div class="pb-band">${['tl', 'tr'].map(k => brand[k] ? `<button type="button" class="bbox ${k}" data-pbk="${k}" aria-label="Adjust ${k === 'tl' ? 'top left' : 'top right'} image">${brandImg(brand, k)}</button>` : `<span class="bbox ${k} bempty" aria-hidden="true"></span>`).join('')}<button type="button" class="bbox tc" data-pbk="tc" aria-label="Top center logo">${brand.tc ? brandImg(brand, 'tc') : `<img class="bcontain" src="${STEPH_LOGO}" alt="">`}</button><div class="ev">${esc(savedName)}</div></div>
+  const brandPreview = () => `<div class="phonebox" aria-label="Preview of a guest page" style="--band:${st.theme.band};--onband:${onBand(st.theme.band)};--ink:${st.theme.ink}"><div class="pb-band">${['tl', 'tr'].map(k => brand[k] ? `<button type="button" class="bbox ${k}" data-pbk="${k}" aria-label="Adjust ${k === 'tl' ? 'top left' : 'top right'} image">${brandImg(brand, k)}</button>` : `<span class="bbox ${k} bempty" aria-hidden="true"></span>`).join('')}<button type="button" class="bbox tc${tcCls(brand)}" data-pbk="tc" aria-label="Top center logo">${brand.tc ? brandImg(brand, 'tc') : `<img class="bcontain" src="${STEPH_LOGO}" alt="">`}</button><div class="ev">${esc(savedName)}</div></div>
     <div class="pb-body"><div class="pb-line"></div><div class="pb-line short"></div><div class="pb-field"></div><div class="pb-line short"></div>
       ${brand.bc ? `<div class="bbottom"><button type="button" class="bbox bc" data-pbk="bc" aria-label="Adjust bottom center image">${brandImg(brand, 'bc')}</button></div>` : '<div class="bbottom"><span class="bbox bc bempty" aria-hidden="true"></span></div>'}<div class="pb-btn"></div></div></div>
     <p class="hint" style="text-align:center;margin:6px 0 0">Tap an image to move or resize it.</p>`;
@@ -1951,9 +1958,11 @@ async function setupPage(eventId) {
   const themePicker = () => `<div class="thbox"><h3>colors</h3>${themeRow('band', 'Header color', 'The band at the top of every guest page.')}${themeRow('ink', 'Button color', 'Buttons, selected choices and highlights.')}</div>`;
   const brandAdjust = k => { if (!brand[k]) return; const l = BRAND_SLOTS.find(x => x[0] === k)[1];
     const top = k === 'tl' || k === 'tr' || k === 'tc';
-    openAdjust({ src: brand[k], fit: brand.fit?.[k], aspect: BRAND_ASPECT[k], ctx: top ? headerCtx(brand, k, st.name) : ADJ_CTX[k], title: top ? `${l} · in the header` : `${l} · zoomed in`, onSave: fit => setBrand(k, brand[k], fit) }); };
+    let fit = brand.fit?.[k], aspect = BRAND_ASPECT[k];
+    if (k === 'tc') { const w = tcRoom(brand), r = tcW(brand) / w; aspect = w / 20; if (fit) fit = { z: +(fit.z * r).toFixed(3), x: +(fit.x * r).toFixed(2), y: fit.y }; }
+    openAdjust({ src: brand[k], fit, aspect, ctx: top ? headerCtx(brand, k, st.name, st.theme.band) : ADJ_CTX[k], title: top ? `${l} · in the header` : `${l} · zoomed in`, onSave: fit => setBrand(k, brand[k], fit) }); };
   const brandFile = async (k, f) => { if (!f) return; toast('Saving image…'); let data; try { data = await fileToLogo(f, k === 'tc' ? 1400 : 900); } catch (err) { toast(`That image couldn't be read (${f.type || f.name || 'unknown type'}). Try a PNG or JPG.`); return; }
-    if (await setBrand(k, data, await containFit(data, BRAND_ASPECT[k]))) brandAdjust(k); };
+    if (await setBrand(k, data, await containFit(data, k === 'tc' ? tcRoom(brand) / 20 : BRAND_ASPECT[k]))) brandAdjust(k); };
 
   // Test tools (TEST EVENT only): dummy orders that never text, and a clear-all.
   const testToolsHTML = () => `<section class="card step testtools"><h2><span class="n">★</span>test tools</h2>
@@ -2043,7 +2052,7 @@ async function setupPage(eventId) {
   }
   async function setBrand(k, val, fit) {
     const next = { ...brand, fit: { ...(brand.fit || {}) } };
-    if (val) { next[k] = val; if (fit) next.fit[k] = fit; } else { delete next[k]; delete next.fit[k]; }
+    if (val) { next[k] = val; if (fit) next.fit[k] = k === 'tc' ? { z: fit.z, x: fit.x, y: fit.y, w: tcRoom(next) } : fit; } else { delete next[k]; delete next.fit[k]; }
     delete next.updatedAt;
     try { await setDoc(brandRef(eventId), { ...next, updatedAt: serverTimestamp() }); brand = next; render(); toast(val ? (fit ? 'Image placed' : 'Image saved') : 'Image removed'); return true; }
     catch (err) { toast('Could not save the image: ' + (err.code || err.message)); return false; }
