@@ -1569,7 +1569,7 @@ async function adminPage() {
         <h2>${esc(ev.name)}</h2><p class="edate">${esc(fmtDate(ev.date))}</p>
         <dl class="estats"><div><dt>Staff</dt><dd>${staff}</dd></div><div><dt>PIN</dt><dd class="epin">${esc(pins[ev.id] || '····')}</dd></div><div><dt>Pieces</dt><dd>${m.length}</dd></div></dl>
         <p class="emaking">${m.length ? m.map(esc).join(' · ') : 'Nothing on the menu yet'}</p>
-        <span class="eedit">Edit setup ›</span></a>
+        <span class="eedit">Edit event setup</span></a>
       <a class="btn pov" data-pov="${esc(ev.id)}" href="#/e/${encodeURIComponent(ev.id)}">Client's POV</a></article>`; };
   const row = ev => `<a class="evcard" href="#/admin/${encodeURIComponent(ev.id)}"><div><b>${esc(ev.name)}</b><span>${esc(fmtDate(ev.date))} · ${(ev.engravers || []).length} staff</span></div><span class="chip">${ev.open === false ? 'Closed' : 'Open'}</span><span class="chev" aria-hidden="true">›</span></a>`;
   setPov(null);

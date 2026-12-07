@@ -544,8 +544,10 @@ label.tphoto{position:relative;cursor:pointer}
 .estats dd{margin:0;font:800 1.5rem var(--body);font-variant-numeric:tabular-nums}
 .estats .epin{letter-spacing:.12em}
 .emaking{margin:14px 0 4px;font-size:.9375rem;color:var(--char);min-height:1.4em}
-.eedit{font:800 .875rem var(--body);color:var(--ink);margin-top:6px;min-height:36px;display:inline-flex;align-items:center}
-.etile .pov{margin-top:10px;width:auto;min-width:200px;align-self:center}
+/* Edit setup is the main action: a full-width filled button. Client's POV is a smaller outlined one, set apart below it. */
+.eedit{margin-top:12px;width:100%;min-height:56px;border-radius:var(--leaf);background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font:600 1.0625rem var(--btn);letter-spacing:.02em}
+.etop:hover .eedit,.etop:focus-visible .eedit{filter:brightness(1.08)}
+.etile .pov{margin-top:22px;flex:none;width:auto;min-width:0;min-height:40px;padding:0 18px;align-self:center;background:transparent;color:var(--ink);border:1.5px solid var(--ink);font-size:.875rem}
 .etile .chip{margin:0}
 .wrap>details.newev,.wrap>details.pastev{max-width:420px;margin-left:auto;margin-right:auto}
 
