@@ -139,6 +139,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const shortId = id => id.slice(-4).toUpperCase();
 // Order number shown everywhere: 01, 02, … per event (set by the board); older orders without one keep their 4-letter code.
 const orderNo = o => o && o.num ? String(o.num).padStart(2, '0') : shortId(o.id);
+// Guests only ever see the real order number; until it lands (a second or two) they see a placeholder, not the short code.
+const guestNo = o => o && o.num ? String(o.num).padStart(2, '0') : '';
 // US mobile numbers only: returns +1XXXXXXXXXX, '' when empty, or null when it isn't a valid US number.
 // A US number is 10 digits, or 11 with a leading 1.
 // Texts only go to US numbers, so anything else is refused here instead of being saved and never texted.
@@ -829,7 +831,7 @@ async function statusPage(eventId, orderId) {
     }
     if (!order) { $app.innerHTML = `<div class="page"><header class="band">${IG}${LOGO}<div class="ev">your order</div>${WAVE(390)}</header><main class="content"><h1>looking for your <em>order</em></h1><p class="note">If this doesn't change in a few seconds, it may have been placed on a different phone. Ask at the engraving table with your name.</p><a class="btn out" href="#/e/${encodeURIComponent(eventId)}">Back to the form</a></main></div>`; return; }
     const s = order.status === 'removed' ? 'picked' : order.status, pos = queue ? queue.indexOf(orderId) : -1;
-    const sig = s + '|' + pos + '|' + (order.engraver || '');
+    const sig = s + '|' + pos + '|' + (order.engraver || '') + '|' + (order.num || '');
     const steps = ['in line', 'being customized', 'ready'];
     const curIdx = { queue: 0, progress: 1, done: 2, picked: 2 }[s] ?? 0;
     const miles = `<ol class="miles">${steps.map((t, i) => `<li class="${i < curIdx || s === 'picked' ? 'dn' : ''}" ${i === curIdx && s !== 'picked' ? 'aria-current="step"' : ''}><b aria-hidden="true"></b>${t}</li>`).join('')}</ol>`;
@@ -848,8 +850,8 @@ async function statusPage(eventId, orderId) {
     } else {
       const state = s === 'progress'
         ? `<div class="eyebrow">it's happening</div><h1 class="cust">${esc(order.engraver || 'we')} ${order.engraver ? 'is' : 'are'} <em>customizing</em> your ${esc(pieceLabel(order).toLowerCase() || 'item')}</h1>`
-        : `<div class="eyebrow">your order number</div><div class="big" aria-hidden="true">${orderNo({ ...order, id: orderId })}</div>${pos >= 0 ? `<h1 style="font-size:1.5rem;margin-top:8px" aria-hidden="true">${pos === 0 ? `you're <em>next</em>` : aheadText(pos)}</h1>` : `<p class="note" style="margin-top:8px;font-size:.9375rem">${queue === null ? 'finding your place…' : "we've got yours"}</p>`}`;
-      html = `<header class="band gband">${IG}${brandCorners(brand)}${brandTop(brand)}<div class="ev">order ${orderNo({ ...order, id: orderId })}</div>${WAVE(390)}</header>
+        : `<div class="eyebrow">your order number</div><div class="big ${guestNo(order) ? '' : 'pending'}" aria-hidden="true">${guestNo(order) || 'just a sec…'}</div>${pos >= 0 ? `<h1 style="font-size:1.5rem;margin-top:8px" aria-hidden="true">${pos === 0 ? `you're <em>next</em>` : aheadText(pos)}</h1>` : `<p class="note" style="margin-top:8px;font-size:.9375rem">${queue === null ? 'finding your place…' : "we've got yours"}</p>`}`;
+      html = `<header class="band gband">${IG}${brandCorners(brand)}${brandTop(brand)}<div class="ev">${guestNo(order) ? 'order ' + guestNo(order) : 'your order'}</div>${WAVE(390)}</header>
         <main class="content"><section class="hero"><div class="state">${state}</div>${miles}
           <button type="button" class="morehint" onclick="document.getElementById('details').scrollIntoView({behavior:'smooth',block:'start'})">your details ↓</button></section>
         <p class="vh" role="status" aria-atomic="true" id="announce"></p>
@@ -859,12 +861,12 @@ async function statusPage(eventId, orderId) {
             ${choiceLabels(order).map(x => `<div><dt>${esc(x.g)}</dt><dd>${esc(x.c)}</dd></div>`).join('')}
             <div><dt>Lettering</dt><dd>${esc(FONTS[order.font] || order.font || '')}</dd></div>
             ${order.phone ? `<div><dt>Text updates</dt><dd>${esc(fmtPhone(order.phone))}</dd></div>` : ''}
-            <div><dt>Order</dt><dd>${orderNo({ ...order, id: orderId })}</dd></div></dl></div>
+            <div><dt>Order</dt><dd>${guestNo(order) || 'just a sec…'}</dd></div></dl></div>
         ${save}${live}<a class="btn out" href="#/e/${encodeURIComponent(eventId)}">Personalize another item</a>${brandBottom(brand)}</main>`;
     }
     paint($app, `<div class="page">${html}</div>`);
     const ann = document.getElementById('announce');
-    if (ann && sig !== lastSig) ann.textContent = s === 'progress' ? `${order.engraver || 'Your engraver'} is customizing your ${pieceLabel(order).toLowerCase() || 'item'}.` : `Your order number is ${orderNo({ ...order, id: orderId })}. ` + (pos >= 0 ? (pos === 0 ? "You're next." : `${aheadText(pos)[0].toUpperCase() + aheadText(pos).slice(1)}.`) : "You're in line.");
+    if (ann && sig !== lastSig) ann.textContent = s === 'progress' ? `${order.engraver || 'Your engraver'} is customizing your ${pieceLabel(order).toLowerCase() || 'item'}.` : (guestNo(order) ? `Your order number is ${guestNo(order)}. ` : '') + (pos >= 0 ? (pos === 0 ? "You're next." : `${aheadText(pos)[0].toUpperCase() + aheadText(pos).slice(1)}.`) : "You're in line.");
     if (sig !== lastSig && lastSig && s === 'done') { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} document.title = '✓ Ready — Ivelisse'; }
     lastSig = sig;
     const c = document.getElementById('copy');

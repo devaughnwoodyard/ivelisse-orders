@@ -657,6 +657,7 @@ label.tphoto{position:relative;cursor:pointer}
 /* order status: the place in line fills the first screen; details follow */
 .hero{min-height:calc(72dvh - 120px);display:flex;flex-direction:column;justify-content:center;gap:28px;padding:10px 0 4px}
 .hero .big{font-size:clamp(6rem,34vw,10rem)}
+.hero .big.pending{font-size:clamp(2rem,10vw,2.75rem);padding:.6em 0;color:var(--muted);animation:nopulse 1.2s ease-in-out infinite alternate}@keyframes nopulse{from{opacity:.35}to{opacity:1}}@media (prefers-reduced-motion:reduce){.big.pending{animation:none}}
 .hero h1{font-size:clamp(3.25rem,15vw,5.5rem);line-height:1}
 .hero .state .note{font-size:1.125rem}
 .hero .eyebrow{font-size:1.25rem}
