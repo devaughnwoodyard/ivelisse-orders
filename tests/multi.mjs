@@ -127,7 +127,7 @@ await step('isolation', async () => {
   await g.waitForFunction(() => location.hash.startsWith('#/o/')); const gid = g.url().split('/').pop();
   await S.goto(BASE + '#/board/' + TT); await S.waitForSelector('.lanes');
   const want = async () => { const q = ((await adb.doc(`events/${TT}/public/queue`).get()).data() || {}).ids || []; return q.indexOf(gid) + 1; };
-  const pos = async () => { const t = await txt(g); if (/you're\s+next/i.test(t)) return 1; const m = t.match(/(\d+)\s+items? ahead/); return m ? +m[1] + 1 : null; };
+  const pos = async () => { const t = await txt(g); if (/you're\s+next/i.test(t)) return 1; const m = t.match(/(\d+)\s+(?:person|people) in front/); return m ? +m[1] + 1 : null; };
   await until(async () => await pos() === await want(), 10000);
   const p0 = await pos();
   for (let i = 0; i < 4; i++) await phoneOrder(PR, 'Busy' + i);
