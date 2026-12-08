@@ -760,6 +760,30 @@ async function guestForm(eventId) {
     else if (!st.item) setItem(firstAvail(curCat())?.id);
     render();
   }, () => {}));
+  // Menu changes made in event setup (a choice or piece removed) reach an open form right away,
+  // so nobody can pick something that was just taken off.
+  const menuSig = d => JSON.stringify([d?.hidden || {}, d?.items || null, d?.soldOut || {}, d?.qty || {}]);
+  let lastMenu = null, typingHeld = false;
+  unsubs.push(onSnapshot(doc(db, 'events', eventId), s => {
+    if (!s.exists() || s.metadata.hasPendingWrites || s.metadata.fromCache) return;
+    // The first answer from the server is the menu as the form already drew it.
+    const d = s.data(), sig = menuSig(d), first = lastMenu === null; if (sig === lastMenu) return; lastMenu = sig;
+    if (first && sig === menuSig(ev)) return;
+    ev = { ...ev, hidden: d.hidden, items: d.items, soldOut: d.soldOut, qty: d.qty };
+    cats = menu(); if (st.sending) return;
+    const before = JSON.stringify([st.item, st.opts]), itemGone = !curItem() || sold(st.item);
+    if (!curCat()) st.cat = (cats.find(x => firstAvail(x)) || cats[0])?.c.id;
+    if (!itemGone) setItem(st.item); else { st.item = null; setItem(firstAvail(curCat())?.id); }
+    // Past the first screen and their pick just went away: say so, then take them back to choose again.
+    if (st.step > 1 && JSON.stringify([st.item, st.opts]) !== before) {
+      const err = document.getElementById('err');
+      if (err) err.textContent = itemGone ? 'That just sold out. Pick another and your name will carry over.' : 'One of your choices just came off the menu. Pick again and your name will carry over.';
+      const to = itemGone ? 1 : 2; setTimeout(() => { if (!st.sending) { st.step = Math.min(st.step, to); render(); } }, 1600); return;
+    }
+    const nm = document.getElementById('nm');
+    if (document.activeElement === nm) { if (!typingHeld) { typingHeld = true; nm.addEventListener('blur', () => { typingHeld = false; render(); }, { once: true }); } return; }
+    render();
+  }, () => {}));
 }
 
 // ---------- guest status ----------
@@ -1661,9 +1685,9 @@ function menuTree(cat, { changed, rerender, st, stockNow = () => ({}) }) {
         <small class="hint">${st.fonts.length === 1 ? `Guests won't see a choice: everything is ${esc(FONTS[st.fonts[0]].toLowerCase())}.` : 'Guests pick one. Required: at least 1 character.'}</small></div>`;
     const qBlks = it ? it.groups.map((g, qi) => ({ id: blockId(g, qi), html: `<div class="gblk gq ${g._hid ? 'ghid' : ''}" data-blk="${blockId(g, qi)}">${grip}
           <div class="glegend">choose your <em>${ed('data-qtitle', qi, g.label, 'question')}</em>${g._hid ? `<button type="button" class="gx gaddback" data-delq="${qi}" aria-label="Add this question back">+</button>` : x_('data-delq', qi, g.label || 'question')}</div>${g._hid ? '<small class="goff">not asked at this event</small>' : ''}
-          <div class="${colored(g) ? 'gsw' : 'gseg'}">${g.choices.map((x, xi) => `<span class="gch ${x._off ? 'off' : ''} ${focus?.t === 'ch' && focus.q === qi && focus.x === xi ? 'focus' : ''}" data-ch="${qi}.${xi}">
-              ${colored(g) ? `<b style="background:${esc(x.color || '#fff')}"></b>` : ''}${embIcon(g, x)}${ed('data-cname', `${qi}.${xi}`, x.label, 'choice')}${x._off ? `<button type="button" class="gx gaddback" data-delch="${qi}.${xi}" aria-label="Add ${esc(x.label)} back">+</button>` : x_('data-delch', `${qi}.${xi}`, x.label || 'choice')}</span>`).join('')}
-<button type="button" class="gbub" data-addch="${qi}" aria-label="Add another ${esc((g.label || 'option').toLowerCase())}" title="Add another ${esc((g.label || 'option').toLowerCase())}">+</button></div></div>` })) : [];
+          <div class="${colored(g) ? 'gsw' : 'gseg'}">${g.choices.map((x, xi) => x._off ? '' : `<span class="gch ${focus?.t === 'ch' && focus.q === qi && focus.x === xi ? 'focus' : ''}" data-ch="${qi}.${xi}">
+              ${colored(g) ? `<b style="background:${esc(x.color || '#fff')}"></b>` : ''}${embIcon(g, x)}${ed('data-cname', `${qi}.${xi}`, x.label, 'choice')}${x_('data-delch', `${qi}.${xi}`, x.label || 'choice')}</span>`).join('')}
+<button type="button" class="gbub" data-addch="${qi}" aria-label="Add another ${esc((g.label || 'option').toLowerCase())}" title="Add another ${esc((g.label || 'option').toLowerCase())}">+</button></div>${g.choices.some(x => x._off) ? `<div class="gback"><span>Not at this event:</span>${g.choices.map((x, xi) => x._off ? `<button type="button" class="gbackbtn" data-delch="${qi}.${xi}" aria-label="Add ${esc(x.label)} back to this event">+ ${esc(x.label)}</button>` : '').join('')}</div>` : ''}</div>` })) : [];
     const blocks = orderBlocks({ blockOrder: st.blockOrder }, [{ id: 'name', html: nameBlk }, ...qBlks]);
     return `<div class="gphone"><div class="pb-band"><img class="logo" src="logo.png" alt=""></div><div class="gbody">
       ${multi ? `<div class="glegend">what are we <em>making?</em></div>
@@ -1787,7 +1811,8 @@ function menuTree(cat, { changed, rerender, st, stockNow = () => ({}) }) {
     root.querySelectorAll('[data-delch]').forEach(b => b.onclick = () => { const [q, x] = b.dataset.delch.split('.').map(Number), g = P().groups[q], ch = g.choices[x];
       if (ch._new) return remove(() => g.choices.splice(x, 1), ch.label || 'Choice');
       if (!ch._off && g.choices.filter(c => !c._off).length === 1) { toast('Leave at least one choice on. Remove the whole question instead.'); return; }
-      ch._off = !ch._off; changed(false); rerender(); });
+      ch._off = !ch._off; if (focus?.t === 'ch' && focus.q === q && focus.x === x && ch._off) focus = null; changed(false); rerender();
+      if (ch._off) toast(`${ch.label || 'Choice'} removed from this event`, { label: 'Undo', run: () => { ch._off = false; changed(false); rerender(); } }); });
     const acat = root.querySelector('[data-addcat]'); if (acat) acat.onclick = () => { cat.categories.push({ label: '', items: [], _new: true }); sc = cat.categories.length - 1; sp = 0; focus = null; changed(true); rerender(); editNow(`[data-catname="${sc}"]`); };
     const ap = root.querySelector('[data-addpiece]'); if (ap) ap.onclick = () => { C().items.push({ label: '', material: '', preview: 'card', groups: [], _new: true, _on: true }); sp = C().items.length - 1; focus = { t: 'piece' }; changed(true); rerender(); editNow(`[data-pname="${sp}"]`); };
     root.querySelectorAll('[data-addch]').forEach(b => b.onclick = () => { const q = +b.dataset.addch, g = P().groups[q]; g.choices.push({ label: '', _new: true, ...(colored(g) ? { color: '#cccccc' } : {}) }); focus = { t: 'ch', q, x: g.choices.length - 1 }; changed(true); rerender(); editNow(`[data-cname="${q}.${g.choices.length - 1}"]`); });

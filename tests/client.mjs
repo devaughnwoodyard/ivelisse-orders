@@ -1,4 +1,5 @@
 import { serve, ctx, page, seed, BASE, TT, PR, closeAll, shot, sleep, noHScroll, overflowers, ok, step, setArea, summary, adb, FV, until, orders , ENGINE } from './lib.mjs';
+import { FieldPath } from 'firebase-admin/firestore';
 await serve(); await seed();
 const errs = [];
 const txt = p => p.locator('#app').innerText();
@@ -177,8 +178,10 @@ await step('midform', async () => {
   await adb.doc('events/' + PR).update({ open: true });
   await q.reload(); await q.waitForSelector('#next'); await q.click('#next'); await q.fill('#nm', 'Sold'); await q.click('#next');
   await adb.doc('events/' + PR).update({ 'items.journal': false, 'items.bagtag': true });
-  await q.click('#send'); await sleep(600);
-  ok('item switched off mid-order shows the sold-out message', /sold out/i.test(await q.innerText('#err').catch(() => '')));
+  // The open form hears the change on its own; if it hasn't yet, Send catches it.
+  let seen = await until(async () => /sold out/i.test(await q.innerText('#err').catch(() => '')), 2500);
+  if (!seen && await q.$('#send')) { await q.click('#send'); await sleep(600); seen = /sold out/i.test(await q.innerText('#err').catch(() => '')); }
+  ok('item switched off mid-order shows the sold-out message', seen);
   ok('guest is returned to pick another item', await until(async () => /LEATHER BAG TAG/i.test(await txt(q)), 5000), (await txt(q)).slice(0, 200));
   await q.click('#next'); ok('the name carries over after sold out', (await q.inputValue('#nm')) === 'Sold');
   ok('leather bag tag (color dots) step: no sideways scroll', await noHScroll(q), await overflowers(q)); await shot(q, 'pr-bagtag-2');
@@ -187,6 +190,15 @@ await step('midform', async () => {
   ok('the replacement order goes through', await until(async () => (await orders(PR)).some(o => o.name === 'Sold' && o.item === 'bagtag'), 5000));
   await adb.doc('events/' + PR).update({ 'items.journal': true, 'items.bagtag': false });
   await S.c.close(); await mine.c.close();
+});
+await step('livechoice', async () => {
+  const S = await fresh(); const q = S.p;
+  await open(q, PR); await q.click('#next'); await q.waitForSelector('#nm');
+  const before = await q.locator('[data-g="addon"][data-c="stars"]').count();
+  await adb.doc('events/' + PR).update(new FieldPath('hidden', 'journal/addon/stars'), true);
+  ok('a choice removed in setup disappears from an open form', before > 0 && await until(async () => (await q.locator('[data-g="addon"][data-c="stars"]').count()) === 0, 5000), `before ${before}`);
+  await adb.doc('events/' + PR).update(new FieldPath('hidden', 'journal/addon/stars'), FV.delete());
+  await S.c.close();
 });
 // item limits, sold-out switch, text switches
 setArea('sold out and text switches');

@@ -91,11 +91,15 @@ await step('menu', async () => {
   ok('item is off for this event only', (await ev(newId)).items.tumbler === false && JSON.stringify((await ev(PR)).items) === prBefore);
   ok('shared catalog untouched by an event-only change', JSON.stringify((await cat()).categories) === catBefore);
   ok('removed item is offered under "Not at this event"', /Not at this event:[\s\S]*Tumbler/.test(await txt(p)));
-  await p.click('.gbackbtn'); await saved(p); ok('adding it back works', (await ev(newId)).items.tumbler === true);
+  await p.locator('.gbackbtn').filter({ hasText: 'Tumbler' }).click(); await saved(p); ok('adding it back works', (await ev(newId)).items.tumbler === true);
   // select bag tag, turn a choice off
   await p.locator('.gpc').filter({ hasText: 'Leather bag tag' }).click(); await sleep(400);
   await p.locator('.gch').filter({ hasText: 'Blush' }).locator('[data-delch]').click(); await saved(p);
   ok('turning a choice off is saved for this event only', (await ev(newId)).hidden['bagtag/color/blush'] === true && !(await ev(PR)).hidden['bagtag/color/blush'] && JSON.stringify((await cat()).categories) === catBefore, JSON.stringify((await ev(newId)).hidden));
+  ok('a removed choice disappears instead of being crossed out', await p.locator('.gch').filter({ hasText: 'Blush' }).count() === 0 && await p.locator('.gbackbtn').filter({ hasText: 'Blush' }).count() === 1);
+  await p.locator('.gbackbtn').filter({ hasText: 'Blush' }).click(); await saved(p);
+  ok('adding a choice back works', !(await ev(newId)).hidden['bagtag/color/blush'] && await p.locator('.gch').filter({ hasText: 'Blush' }).count() === 1);
+  await p.locator('.gch').filter({ hasText: 'Blush' }).locator('[data-delch]').click(); await saved(p);
   // remove a whole question from this event
   const q = p.locator('.gblk').filter({ hasText: 'Embellishment' }); await q.locator('[data-delq]').click(); await saved(p);
   ok('removing a question is for this event only', (await ev(newId)).hidden['bagtag/addon'] === true && JSON.stringify((await cat()).categories) === catBefore);
@@ -166,8 +170,8 @@ setArea("client's POV, reuse, close");
 await step('pov', async () => {
   await p.click('#povtop'); await p.waitForSelector('#next');
   ok("Client's POV opens the guest form for this event", p.url().endsWith('#/e/' + newId));
-  await p.click('.gband .bbox.tc'); 
-  ok("Client's POV from setup shows Back to setup", (await p.locator('#backpill').innerText().catch(() => '')).includes('Back to setup'));
+  ok("Client's POV from setup shows Back to setup", await until(async () => (await p.locator('#backpill').innerText().catch(() => '')).includes('Back to setup'), 4000));
+  await p.click('.gband .bbox.tc');
   ok('tapping the header logo in POV leads back to Events', await until(() => p.url().endsWith('#/'), 4000), p.url());
   await goSetup(p, newId); await p.click('#reuse');
   await p.waitForFunction(() => /#\/admin\/new-event/.test(location.hash), null, { timeout: 15000 }); await p.waitForFunction(() => /new-event/.test(document.querySelector('.glink .gurl')?.getAttribute('href') || '')); await sleep(400);
