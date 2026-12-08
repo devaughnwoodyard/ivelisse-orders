@@ -17,6 +17,7 @@ They run against a **private local copy** of the database (the Firebase emulator
 | `load` | 5 and 20 orders in the same second, 3 iPads at once, two people on the same card |
 | `multi` | Several events at once, Steph hopping between boards, two tabs, setup beside a board |
 | `del` | Deleting an event |
+| `eventfix` | After Principal: an order saved on the server but refused on the phone's re-send isn't shown as failed (even reopened on weak signal); same name + item twice is asked first; a closed event still says so |
 | `newver` | A version published while the app is open: "Update Available" pop-up on staff/setup screens only, Later, Update |
 | `update` | A new version reaches the home-screen app |
 | `bench` | Launch timing on a weak connection (not pass/fail; run on its own) |

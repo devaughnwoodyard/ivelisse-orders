@@ -272,7 +272,16 @@ function sendOrder(eventId, id, data) {
   batch.set(doc(db, 'events', eventId, 'orders', id), data);
   batch.set(doc(db, 'events', eventId, 'public', 'queue'), { ids: arrayUnion(id), updatedAt: serverTimestamp() }, { merge: true });
   batch.commit().then(() => patchMine(eventId, id, { pending: null, failed: null }))
-    .catch(e => patchMine(eventId, id, { pending: null, failed: e.code || 'failed' }))
+    // A refusal isn't proof the order is missing: on weak signal the first send can land while the phone never hears
+    // back, and the phone's automatic re-send is then refused because the order already exists. Ask the server first.
+    .catch(async e => {
+      let there = null; // true: saved; false: really not there; null: no answer yet
+      try { there = (await timeout(getDocFromServer(doc(db, 'events', eventId, 'orders', id)), 8000)).exists(); }
+      catch (x) { if (x.code === 'permission-denied') there = false; } // a guest can't read an order that doesn't exist
+      if (there) patchMine(eventId, id, { pending: null, failed: null });
+      else if (there === false) patchMine(eventId, id, { pending: null, failed: e.code || 'failed' });
+      // No answer: keep the copy on the phone; it's checked and sent again when signal is back.
+    })
     .finally(() => { sending.delete(key); window.dispatchEvent(new CustomEvent('orderstate', { detail: { eventId, id } })); });
 }
 // Orders that never reached the server (Safari closed before signal came back): check, then send again.
@@ -696,6 +705,13 @@ async function guestForm(eventId) {
     if (phone === null) { document.getElementById('err').textContent = "That number doesn't look right. Texts go to US numbers only: use 10 digits, or leave it blank."; document.getElementById('ph')?.focus(); return; }
     const it = curItem();
     if (st.sending) return;
+    // Same phone, same name and item in the last 10 minutes: most likely the same order sent twice (a guest who saw an
+    // error, or tapped Try again). Check before sending another.
+    const twin = myOrders(eventId).find(o => o.at && Date.now() - o.at < 10 * 60 * 1000 && o.item === it?.id && !o.failed
+      && String(o.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (twin && !(await confirmBox(`You already ordered a ${String(it.label || 'piece').toLowerCase()} for ${name} a few minutes ago. Order another one?`, 'Order another', 'plain'))) {
+      location.hash = `#/o/${encodeURIComponent(eventId)}/${twin.id}`; return;
+    }
     st.sending = true; render();
     // Re-check the event is still taking orders and the piece and choices are still offered.
     // On weak signal this gives up after 2.5 s and sends anyway (the database refuses a closed event).
@@ -724,7 +740,7 @@ async function guestForm(eventId) {
     const data = { uid: u.uid, service: allPieces().find(p => p.it.id === it.id)?.cat.id || st.cat, item: it.id, opts: { ...st.opts }, labels, font: st.font, name, status: 'queue', engraver: null, createdAt: serverTimestamp(), clientAt: Date.now(), ...(phone ? { phone, textOptIn: true, optInAt: Date.now() } : {}) };
     // A copy stays on the phone until the server has the order, so closing Safari on bad signal doesn't lose it.
     const { createdAt, ...keep } = data;
-    rememberOrder(eventId, { id: ref.id, name, pending: keep });
+    rememberOrder(eventId, { id: ref.id, name, item: it.id, at: Date.now(), pending: keep });
     sendOrder(eventId, ref.id, data);
     location.hash = `#/o/${encodeURIComponent(eventId)}/${ref.id}`;
   }
@@ -832,7 +848,7 @@ async function statusPage(eventId, orderId) {
       // The first answer on opening comes from the phone's copy: don't flash "weak signal" in the first 3 s.
       connected = !s.metadata.fromCache || (Date.now() - openedAt < 3000 && connected); order = s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null;
       unsent = s.exists() && s.metadata.hasPendingWrites && !!mineEntry(eventId, orderId)?.pending;
-      if (s.exists() && !s.metadata.hasPendingWrites && !s.metadata.fromCache) patchMine(eventId, orderId, { pending: null });
+      if (s.exists() && !s.metadata.hasPendingWrites && !s.metadata.fromCache) patchMine(eventId, orderId, { pending: null, failed: null });
       render();
     }, e => {
       if (notMine(e)) return;
@@ -859,7 +875,7 @@ async function statusPage(eventId, orderId) {
       const q = await timeout(getDocFromServer(doc(db, 'events', eventId, 'public', 'queue')), 8000);
       queue = q.exists() ? (q.data().ids || []) : [];
       if (full || !order || unsent) {
-        try { const o = await timeout(getDocFromServer(doc(db, 'events', eventId, 'orders', orderId)), 8000); if (o.exists()) { order = o.data({ serverTimestamps: 'estimate' }); unsent = false; patchMine(eventId, orderId, { pending: null }); } }
+        try { const o = await timeout(getDocFromServer(doc(db, 'events', eventId, 'orders', orderId)), 8000); if (o.exists()) { order = o.data({ serverTimestamps: 'estimate' }); unsent = false; patchMine(eventId, orderId, { pending: null, failed: null }); } }
         catch (e) { if (e.code === 'timeout') throw e; if (mineEntry(eventId, orderId)?.pending) flushPending(eventId); else throw e; }
       }
       connected = true; render();
@@ -1121,7 +1137,9 @@ async function boardPage(eventId) {
   const online = () => navigator.onLine && !fromCache && !stalled;
   signalWatch(v => { stalled = v; render(); });
   let evGone = false;
-  unsubs.push(onSnapshot(doc(db, 'events', eventId), s => { heardServer(s); ev = s.exists() ? s.data() : null; evGone = !s.exists() && !s.metadata.fromCache; render(); }));
+  unsubs.push(onSnapshot(doc(db, 'events', eventId), s => { heardServer(s); ev = s.exists() ? s.data() : null; evGone = !s.exists() && !s.metadata.fromCache;
+    boardLive = ev && ev.open !== false ? eventId : null; if (!boardLive) showUpdate(); render(); }));
+  unsubs.push(() => { if (boardLive === eventId) boardLive = null; });
   unsubs.push(onSnapshot(query(collection(db, 'events', eventId, 'orders'), orderBy('createdAt')), { includeMetadataChanges: true }, s => {
     heardServer(s); orders = s.docs.map(d => ({ id: d.id, pending: d.metadata.hasPendingWrites, ...d.data({ serverTimestamps: 'estimate' }) }));
     fromCache = s.metadata.fromCache; render(); housekeeping();
@@ -1464,10 +1482,10 @@ function openAdjust({ src, fit, aspect = 1, title = 'Adjust', ctx = ADJ_CTX.phot
   d.showModal(); paint();
 }
 // "Are you sure?" with Confirm and Back.
-function confirmBox(msg, ok = 'Confirm') {
+function confirmBox(msg, ok = 'Confirm', kind = 'danger') {
   return new Promise(res => {
     const d = document.createElement('dialog'); d.className = 'confirm';
-    d.innerHTML = `<p>${esc(msg)}</p><div class="crow"><button type="button" class="btn out" data-back>Back</button><button type="button" class="btn danger" data-ok>${esc(ok)}</button></div>`;
+    d.innerHTML = `<p>${esc(msg)}</p><div class="crow"><button type="button" class="btn out" data-back>${kind === 'plain' ? 'See my order' : 'Back'}</button><button type="button" class="btn ${kind === 'plain' ? '' : 'danger'}" data-ok>${esc(ok)}</button></div>`;
     document.body.appendChild(d);
     let done = false; const fin = v => { if (done) return; done = true; try { d.close(); } catch (e) {} d.remove(); res(v); };
     d.querySelector('[data-back]').onclick = () => fin(false); d.querySelector('[data-ok]').onclick = () => fin(true);
@@ -2305,8 +2323,12 @@ async function photosPage() {
 // The app checks for a new version on opening, when it comes back on screen, and every 5 minutes while open.
 let updateReady = false;
 const guestScreen = () => /^#\/(e|o)\//.test(location.hash);
+// The board of an event that's taking orders waits: no pop-up mid-rush. It shows once the event is closed, or on any
+// other staff or setup screen.
+let boardLive = null; // the event id whose open board is on screen
+const holdUpdate = () => boardLive && location.hash.startsWith('#/board/' + encodeURIComponent(boardLive));
 function showUpdate() {
-  if (!updateReady || guestScreen() || document.querySelector('dialog.update')) return;
+  if (!updateReady || guestScreen() || holdUpdate() || document.querySelector('dialog.update')) return;
   const d = document.createElement('dialog'); d.className = 'confirm update';
   d.innerHTML = `<p>Update Available</p><div class="crow"><button type="button" class="btn out" data-later>Later</button><button type="button" class="btn" data-go>Update</button></div>`;
   document.body.appendChild(d);

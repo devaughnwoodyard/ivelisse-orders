@@ -6,7 +6,7 @@ import os from 'node:os'; import path from 'node:path'; import { fileURLToPath }
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), SITE = path.join(os.tmpdir(), 'site-newver');
 execSync(`rm -rf ${SITE} && mkdir -p ${SITE} && cd ${SRC} && git ls-files -z | xargs -0 -I{} cp --parents {} ${SITE} && cp app.js index.html sw.js ${SITE}/`);
 process.env.SITE = SITE;
-const { serve, ctx, page, seed, BASE, TT, closeAll, sleep, until, ok, setArea, step, summary } = await import('./lib.mjs');
+const { serve, ctx, page, seed, BASE, TT, PIN, closeAll, sleep, until, ok, setArea, step, summary, adb } = await import('./lib.mjs');
 await serve(); await seed();
 const c = await ctx({ serviceWorkers: 'allow' });
 const errs = [];
@@ -43,6 +43,19 @@ await step('publish', async () => {
   ok('Update loads the new version', await until(async () => (await staff.title()) === 'VERSION 901', 10000), await staff.title());
   await sleep(1500);
   ok('no pop-up right after updating', !(await popup(staff)));
+});
+await step('board of an open event waits', async () => {
+  const b = await page(c, errs); await b.goto(BASE + '#/'); await until(() => b.locator('.evpick a').count(), 20000);
+  await b.click(`.evpick a[href="#/staff/${TT}"]`); await b.waitForSelector('#pin'); await b.fill('#pin', PIN);
+  await b.waitForSelector('[data-nm]', { timeout: 8000 }); await b.locator('[data-nm]').first().click(); await b.waitForSelector('.lanes', { timeout: 10000 });
+  await sleep(1500);
+  publish(902); await foreground(b); await sleep(6000);
+  ok('no pop-up on the board while the event is taking orders', !(await popup(b)));
+  ok('board keeps working', await b.locator('.lanes').count() === 1);
+  await adb.doc(`events/${TT}`).update({ open: false });
+  ok('pop-up shows once the event is closed', await until(async () => /Update Available/.test(await popup(b)), 10000));
+  await b.click('dialog.update [data-later]');
+  await adb.doc(`events/${TT}`).update({ open: true });
 });
 ok('no page errors', !errs.length, errs.slice(0, 3).join(' | '));
 summary(); await closeAll(); process.exit(0);
