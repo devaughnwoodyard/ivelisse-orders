@@ -51,7 +51,7 @@ await step('new', async () => {
   await p.fill('#n-name', 'UAT Copy'); await p.fill('#n-date', '2026-12-21'); await p.selectOption('#n-from', TT); await p.click('#new .btn');
   await p.waitForFunction(() => /uat-copy/.test(location.hash), null, { timeout: 15000 }); await p.waitForFunction(() => /uat-copy/.test(document.querySelector('.glink .gurl')?.getAttribute('href') || ''));
   const c = await ev('uat-copy-2026-12-21'), s = await ev(TT);
-  ok('copy carries staff, menu, hidden choices, colors, name limit, question order', JSON.stringify([c.engravers, c.items, c.hidden, c.theme, c.maxChars, c.blockOrder]) === JSON.stringify([s.engravers, s.items, s.hidden, s.theme, s.maxChars, s.blockOrder]), JSON.stringify([c.engravers, c.items, c.hidden, c.theme, c.maxChars, c.blockOrder]));
+  ok('copy carries staff, menu, hidden choices, colors, name limit, question order', JSON.stringify([c.engravers, c.items, c.hidden, c.theme, c.maxChars, c.maxBy, c.blockOrder]) === JSON.stringify([s.engravers, s.items, s.hidden, s.theme, s.maxChars, s.maxBy, s.blockOrder]), JSON.stringify([c.engravers, c.items, c.hidden, c.theme, c.maxChars, c.blockOrder]));
   ok('copy carries the branding logo', ((await adb.doc('events/uat-copy-2026-12-21/public/branding').get()).data() || {}).tc?.length > 1000);
   ok('copy carries the PIN', (await adb.doc('events/uat-copy-2026-12-21/private/access').get()).data().pin === PIN);
   ok('copy starts closed with no orders', c.open === false && (await orders('uat-copy-2026-12-21')).length === 0);
@@ -105,14 +105,17 @@ await step('menu', async () => {
   ok('removing a question is for this event only', (await ev(newId)).hidden['bagtag/addon'] === true && JSON.stringify((await cat()).categories) === catBefore);
   // name box settings
   await p.fill('[data-maxc]', '8'); await p.locator('[data-fontk="serif"]').uncheck(); await saved(p);
-  const e = await ev(newId); ok('name limit and lettering choices saved', e.maxChars === 8 && e.fonts.join() === 'script', JSON.stringify([e.maxChars, e.fonts]));
+  const e = await ev(newId); ok('name limit (for the bag tag only) and lettering choices saved', (e.maxBy || {}).bagtag === 8 && e.maxChars !== 8 && e.fonts.join() === 'script', JSON.stringify([e.maxBy, e.maxChars, e.fonts]));
   await p.locator('[data-fontk="script"]').click(); await sleep(200); ok('cannot switch off the last lettering style', /Keep at least one lettering/.test(await p.locator('.toast').innerText()) && await p.locator('[data-fontk="script"]').isChecked());
   await p.locator('#s-preview').uncheck({ force: true }); await p.locator('#s-thanks').uncheck({ force: true }); await saved(p);
   const G = await guestSees(newId); const g = G.p;
   await g.locator('[data-item="bagtag"]').click(); await g.click('#next');
   const groups = await g.$$eval('fieldset.sect [role=radiogroup]', a => a.map(x => x.getAttribute('aria-label') + ':' + [...x.querySelectorAll('button')].map(b => b.dataset.c || b.dataset.font).join(',')));
   ok('guest form reflects it: color without blush, no embellishment, no lettering choice', groups.join('|') === 'Color:black,tan', groups.join('|'));
-  ok('guest name box uses the new limit', (await g.getAttribute('#nm', 'maxlength')) === '8');
+  ok('guest name box uses the bag tag limit', (await g.getAttribute('#nm', 'maxlength')) === '8');
+  await g.click('#back'); await g.locator('[data-item="tumbler"]').click(); await g.click('#next');
+  ok('another item keeps its own limit', (await g.getAttribute('#nm', 'maxlength')) === String(e.maxChars), await g.getAttribute('#nm', 'maxlength'));
+  await g.click('#back'); await g.locator('[data-item="bagtag"]').click(); await g.click('#next');
   await g.fill('#nm', 'Test'); await g.click('#next');
   ok('preview picture off: no picture on the last step', await g.locator('.proof .ph').count() === 0);
   ok('thank-you off: fine print says up to 2 texts', /Up to 2 order texts/.test(await txt(g)));
