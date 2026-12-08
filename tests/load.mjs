@@ -17,7 +17,7 @@ async function iPad(name, opts = {}) { const c = await ctx({ ...IPAD, ...opts })
 async function guests(names) { return Promise.all(names.map(async nm => { const c = await ctx(); const p = await page(c, errs);
   await p.goto(BASE + '#/e/' + TT); await p.waitForSelector('#next', { timeout: 30000 }); await p.click('#next'); await p.fill('#nm', nm); await p.click('#next'); return { c, p, nm }; })); }
 const sendAll = gs => Promise.all(gs.map(async g => { await g.p.click('#send'); await g.p.waitForFunction(() => location.hash.startsWith('#/o/'), null, { timeout: 20000 }); g.id = g.p.url().split('/').pop(); }));
-const posOf = async g => { const t = await txt(g.p); if (/you're\s+next/i.test(t)) return 1; const m = t.match(/(\d+)\s+items? ahead/); return m ? +m[1] + 1 : null; };
+const posOf = async g => { const t = await txt(g.p); if (/you're\s+next/i.test(t)) return 1; const m = t.match(/(\d+)\s+(?:person|people) in front/); return m ? +m[1] + 1 : null; };
 
 await adb.doc('events/' + TT).update({ engravers: ['Steph', 'Sydney', 'Veronica'] });
 const A = await iPad('Steph'), B = await iPad('Sydney'), C = await iPad('Veronica');

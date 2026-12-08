@@ -47,9 +47,11 @@ exports.textOrderPlaced = onDocumentCreated({ document: 'events/{eventId}/orders
   const { eventId, orderId } = e.params;
   const ev = (await db.doc(`events/${eventId}`).get()).data() || {};
   if (ev.textPlacedOn === false) return;
-  const q = await db.doc(`events/${eventId}/public/queue`).get();
-  const ids = q.exists ? (q.data().ids || []) : []; const n = ids.indexOf(orderId) >= 0 ? ids.indexOf(orderId) + 1 : ids.length || 1;
-  const body = `Ivelisse Designs: Thanks, ${o.name}! Your ${itemName(o)} order is in and you're #${n} in line. Reply STOP to opt out, HELP for help.`;
+  // numberOrder runs at the same moment, so give it a few seconds to stamp the order number.
+  let num = o.num;
+  for (let i = 0; !num && i < 8; i++) { await new Promise(r => setTimeout(r, 750)); num = (await e.data.ref.get()).data()?.num; }
+  const no = num ? `#${String(num).padStart(2, '0')}` : '';
+  const body = `Ivelisse Designs: Thanks, ${o.name}! Your ${itemName(o)} order${no ? ' ' + no : ''} is in. Reply STOP to opt out, HELP for help.`;
   try { const sid = await sendText(o.phone, body); await e.data.ref.update({ textPlacedSid: sid }); }
   catch (err) { logger.error('order text failed', eventId, orderId, err.message); }
 });

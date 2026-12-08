@@ -76,8 +76,8 @@ await step('status', async () => {
 const B = await fresh(); const o2 = await place(B.p, TT, { name: 'Bea' });
 const C = await fresh(); const o3 = await place(C.p, TT, { name: 'Cy', phone: '2145550199' });
 await step('line', async () => {
-  ok('second guest is number 2 with 1 item ahead', await until(async () => /1 item ahead/.test(await txt(B.p)), 6000), (await txt(B.p)).slice(0, 200));
-  ok('third guest is number 3 with 2 items ahead', await until(async () => /2 items ahead/.test(await txt(C.p)), 6000), (await txt(C.p)).slice(0, 200));
+  ok('second guest is number 2 with 1 person in front', await until(async () => /there is 1 person in front of you/.test(await txt(B.p)), 6000), (await txt(B.p)).slice(0, 200));
+  ok('third guest is number 3 with 2 people in front', await until(async () => /there are 2 people in front of you/.test(await txt(C.p)), 6000), (await txt(C.p)).slice(0, 200));
   ok('phone typed as 10 plain digits is saved as +1', (await getO(TT, o3)).phone === '+12145550199');
   ok('guest without a phone has no text fields', !('phone' in await getO(TT, o2)));
   // staff starts #1 (board would rewrite the line)
@@ -88,7 +88,7 @@ await step('line', async () => {
   ok(`status change reached the guest quickly (${lat1} ms)`, lat1 < 3000, lat1);
   ok('order number shows 01 once the board numbers it', /order 01/i.test(await txt(p)), (await txt(p)).slice(0, 80));
   ok('second guest moves up to next', await until(async () => /you're\s+next/i.test(await txt(B.p)), 6000));
-  ok('third guest moves up to number 2', await until(async () => /1 item ahead/.test(await txt(C.p)), 6000));
+  ok('third guest moves up to number 2', await until(async () => /there is 1 person in front of you/.test(await txt(C.p)), 6000));
   await shot(p, 'tt-status-progress');
   t0 = Date.now(); await setO(TT, o1, { status: 'done', doneAt: FV.serverTimestamp() });
   ok("ready shows it's ready with the code 01 and pickup spot", await until(async () => { const t = await txt(p); return /it's\s+ready/i.test(t) && /\b01\b/.test(t) && /at the engraving table/.test(t); }, 6000), (await txt(p)).slice(0, 200));

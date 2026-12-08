@@ -99,6 +99,8 @@ function loadCatalog(force = false) {
   return catLoading;
 }
 const FONTS = { script: 'Script', serif: 'Print' };
+// Board cards: PRINT in caps so it stands out at the engraving table; script stays lowercase.
+const fontTag = k => k === 'serif' ? 'PRINT' : (FONTS[k] || '').toLowerCase();
 const SWATCH = { black: '#1d1b1a', tan: '#a86b43', blush: '#d9aa98', white: '#efece6', terracotta: '#b9623f' };
 const STATUS_LABEL = { queue: 'Waiting', progress: 'Engraving', done: 'Ready for pickup', picked: 'Picked up' };
 const WAVE = w => `<svg class="wave" viewBox="0 0 ${w} 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15 C ${w * .23} 0 ${w * .44} 28 ${w * .64} 11 S ${w * .92} 5 ${w} 15 L${w} 24 L0 24Z" fill="#fff8f0"/></svg>`;
@@ -776,7 +778,7 @@ async function statusPage(eventId, orderId) {
   let sent = false;
   const notMine = e => { if (sent || e?.code !== 'permission-denied' || myOrders(eventId).some(o => o.id === orderId) || !location.hash.startsWith('#/o/')) return false; sent = true; location.replace(`${baseUrl()}#/e/${encodeURIComponent(eventId)}`); return true; };
 
-  function aheadText(n) { return n === 0 ? "you're next" : `${n} ${n === 1 ? 'item' : 'items'} ahead of yours`; }
+  function aheadText(n) { return n === 0 ? "you're next" : `there ${n === 1 ? 'is 1 person' : `are ${n} people`} in front of you`; }
   function render() {
     const mineO = mineEntry(eventId, orderId);
     // The order never reached the server: say so plainly, with what happens next.
@@ -817,8 +819,7 @@ async function statusPage(eventId, orderId) {
     } else {
       const state = s === 'progress'
         ? `<div class="eyebrow">it's happening</div><h1 class="cust">${esc(order.engraver || 'we')} ${order.engraver ? 'is' : 'are'} <em>customizing</em> your ${esc(pieceLabel(order).toLowerCase() || 'item')}</h1>`
-        : (pos >= 0 ? `${pos === 0 ? `<div class="eyebrow">you're in line</div><h1>you're <em>next</em></h1>` : `<div class="eyebrow">you're number</div><div class="big" aria-hidden="true">${pos + 1}</div><h1 style="font-size:1.5rem;margin-top:4px" aria-hidden="true">in <em>line</em></h1><p class="note" style="margin-top:6px;font-size:.9375rem">${aheadText(pos)}</p>`}`
-          : `<div class="eyebrow">you're in line</div><h1>${queue === null ? 'finding your <em>place</em>…' : `we've got <em>yours</em>`}</h1>`);
+        : `<div class="eyebrow">your order number</div><div class="big" aria-hidden="true">${orderNo({ ...order, id: orderId })}</div>${pos >= 0 ? `<h1 style="font-size:1.5rem;margin-top:8px" aria-hidden="true">${pos === 0 ? `you're <em>next</em>` : aheadText(pos)}</h1>` : `<p class="note" style="margin-top:8px;font-size:.9375rem">${queue === null ? 'finding your place…' : "we've got yours"}</p>`}`;
       html = `<header class="band gband">${IG}${brandCorners(brand)}${brandTop(brand)}<div class="ev">order ${orderNo({ ...order, id: orderId })}</div>${WAVE(390)}</header>
         <main class="content"><section class="hero"><div class="state">${state}</div>${miles}
           <button type="button" class="morehint" onclick="document.getElementById('details').scrollIntoView({behavior:'smooth',block:'start'})">your details ↓</button></section>
@@ -834,7 +835,7 @@ async function statusPage(eventId, orderId) {
     }
     paint($app, `<div class="page">${html}</div>`);
     const ann = document.getElementById('announce');
-    if (ann && sig !== lastSig) ann.textContent = s === 'progress' ? `${order.engraver || 'Your engraver'} is customizing your ${pieceLabel(order).toLowerCase() || 'item'}.` : (pos >= 0 ? (pos === 0 ? "You're next." : `You're number ${pos + 1} in line. ${aheadText(pos)}.`) : "You're in line.");
+    if (ann && sig !== lastSig) ann.textContent = s === 'progress' ? `${order.engraver || 'Your engraver'} is customizing your ${pieceLabel(order).toLowerCase() || 'item'}.` : `Your order number is ${orderNo({ ...order, id: orderId })}. ` + (pos >= 0 ? (pos === 0 ? "You're next." : `${aheadText(pos)[0].toUpperCase() + aheadText(pos).slice(1)}.`) : "You're in line.");
     if (sig !== lastSig && lastSig && s === 'done') { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} document.title = '✓ Ready — Ivelisse'; }
     lastSig = sig;
     const c = document.getElementById('copy');
@@ -997,7 +998,6 @@ function showTextSim(ev, order, pos, link) {
   textCss();
   const name = order.name || 'there';
   const piece = pieceLabel(order).toLowerCase() || 'item';
-  const line = pos >= 0 ? pos + 1 : 3;
   const pick = ev?.pickupNote || 'at the engraving table';
   const t0 = tsDate(order.createdAt) || tsDate(order.clientAt) || new Date();
   const at = m => new Date(t0.getTime() + m * 60000);
@@ -1015,7 +1015,7 @@ function showTextSim(ev, order, pos, link) {
   const on = textsOn(ev);
   const steps = [
     ...(!on.placed ? [] : [{ meta: `<b>Text Message</b><br>${stamp(at(0))}`, items: [
-      `Ivelisse Designs: Thanks, ${esc(name)}! Your ${esc(piece)} order is in and you're #${line} in line. Reply STOP to opt out, HELP for help.`] }]),
+      `Ivelisse Designs: Thanks, ${esc(name)}! Your ${esc(piece)} order #${orderNo(order)} is in. Reply STOP to opt out, HELP for help.`] }]),
     ...(!on.ready ? [] : [{ meta: `${stamp(at(18))}`, items: [`Ivelisse Designs: ${esc(name)}, your ${esc(piece)} is ready! Pick it up ${esc(pick)}. Reply STOP to opt out.`] }]),
     ...(!on.thanks ? [] : [{ meta: `${stamp(thanksAt)}`, items: [
       `Ivelisse Designs: Hi ${esc(name)}, the @ivelissedesigns team hopes you're enjoying your ${esc(piece)}! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!<br>${linkA(follow)}<br><br>Reply STOP to opt out.`,
@@ -1210,12 +1210,12 @@ async function boardPage(eventId) {
   }
   function queueCard(o, i) {
     const m = mins(o);
-    return `<div class="qc" data-id="${o.id}"><div class="nm"><span class="pos" aria-label="Position ${i + 1}">${i + 1}</span>${esc(o.name)}</div><div class="ds">#${orderNo(o)} • ${esc(describe(ev, o, true))} • ${esc((FONTS[o.font] || '').toLowerCase())}${o.phone ? ' • <b class="txt">gets texts</b>' : ''}</div>
+    return `<div class="qc" data-id="${o.id}"><div class="nm"><span class="pos" aria-label="Position ${i + 1}">${i + 1}</span>${esc(o.name)}</div><div class="ds">#${orderNo(o)} • ${esc(describe(ev, o, true))} • ${esc(fontTag(o.font))}${o.phone ? ' • <b class="txt">gets texts</b>' : ''}</div>
       <div class="ft"><span class="age ${m >= 10 ? 'hot' : ''}">waiting ${m} min</span></div>${assignRow(o)}${pendChip(o)}</div>`;
   }
   function nowCard(o) {
     const st = tsDate(o.startedAt); const m = st ? Math.max(0, Math.round((Date.now() - st) / 60000)) : 0;
-    return `<div class="now" data-id="${o.id}"><div class="top"><div><div class="nm">${esc(o.name)}</div><div class="ds">#${orderNo(o)} • ${esc(describe(ev, o, true))}<br>${esc((FONTS[o.font] || '').toLowerCase())} • ${m} min in</div></div></div>
+    return `<div class="now" data-id="${o.id}"><div class="top"><div><div class="nm">${esc(o.name)}</div><div class="ds">#${orderNo(o)} • ${esc(describe(ev, o, true))}<br>${esc(fontTag(o.font))} • ${m} min in</div></div></div>
       <div class="acts2"><button class="ret" type="button" data-return="${o.id}">Return to queue</button><button class="rd" type="button" data-ready="${o.id}">Mark ready!</button></div>${pendChip(o)}</div>`;
   }
   function readyCard(o) {
@@ -2044,7 +2044,7 @@ async function setupPage(eventId) {
 
       <section class="card step"><h2><span class="n">7</span>texts</h2>
         <p class="hint">Guests who leave a phone number get the texts switched on here. Turn all three off and the form stops asking for a number.</p>
-        <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-tplaced" ${st.textPlacedOn ? 'checked' : ''}><i></i></span><span><b>1. Order placed</b><small>${st.textPlacedOn ? 'On: right after they order, with their place in line.' : 'Off: no text when they order.'}</small></span></label>
+        <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-tplaced" ${st.textPlacedOn ? 'checked' : ''}><i></i></span><span><b>1. Order placed</b><small>${st.textPlacedOn ? 'On: right after they order, with their order number.' : 'Off: no text when they order.'}</small></span></label>
         <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-tready" ${st.textReadyOn ? 'checked' : ''}><i></i></span><span><b>2. Ready for pickup</b><small>${st.textReadyOn ? 'On: when staff move it to Ready, with the pickup spot.' : 'Off: no text when it\'s ready.'}</small></span></label>
         <label class="pvtog"><span class="sw2"><input type="checkbox" id="s-thanks" ${st.thanksOn ? 'checked' : ''}><i></i></span><span><b>3. Thank-you</b><small>${st.thanksOn ? 'On: 9 AM the morning after the event, with the link and picture below.' : 'Off: no thank-you text.'}</small></span></label>
         <div class="fwrap ${st.thanksOn ? '' : 'off'}">
