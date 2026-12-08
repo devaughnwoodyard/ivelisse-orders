@@ -13,8 +13,10 @@ await step('soldout', async () => {
   const { c, p: q } = await fresh();
   await q.goto(BASE + '#/e/' + PR); await q.waitForSelector('#next'); await q.click('#next'); await q.fill('#nm', 'Sold'); await q.click('#next');
   await adb.doc('events/' + PR).update({ 'items.journal': false, 'items.bagtag': true });
-  await q.click('#send'); await sleep(500);
-  ok('item switched off mid-order shows the sold-out message', /sold out/i.test(await q.innerText('#err').catch(() => '')), await txt(q));
+  // The open form hears the change on its own; if it hasn't yet, Send catches it.
+  let seen = await until(async () => /sold out/i.test(await q.innerText('#err').catch(() => '')), 2500);
+  if (!seen && await q.$('#send')) { await q.click('#send'); await sleep(500); seen = /sold out/i.test(await q.innerText('#err').catch(() => '')); }
+  ok('item switched off mid-order shows the sold-out message', seen, await txt(q));
   ok('guest is returned to pick another item', await until(async () => /LEATHER BAG TAG/i.test(await txt(q)), 5000), (await txt(q)).slice(0, 200));
   await q.click('#next'); ok('the name carries over after sold out', (await q.inputValue('#nm')) === 'Sold');
   ok('leather bag tag (color dots) step: no sideways scroll', await noHScroll(q), await overflowers(q));

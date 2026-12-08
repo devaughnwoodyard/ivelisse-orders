@@ -678,7 +678,7 @@ async function guestForm(eventId) {
           <input id="ph" class="phonefield" type="tel" inputmode="tel" autocomplete="tel" placeholder="Your phone number here" value="${esc(st.phone)}">
           <p class="fine" style="text-align:center">Up to ${nTexts} order text${nTexts === 1 ? '' : 's'} from Ivelisse Designs. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help. <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="sms-terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a></p></div>` : ''}
         <p class="err" id="err" role="alert"></p>`;
-      bar = `<button class="btn sec" id="back" type="button">Back</button><button class="btn" id="send" type="button" ${st.sending ? 'disabled' : ''}>${st.sending ? 'Sending…' : 'Send for engraving'}</button>`;
+      bar = `<button class="btn sec" id="back" type="button">Back</button><button class="btn" id="send" type="button" ${st.sending || st.held ? 'disabled' : ''}>${st.sending ? 'Sending…' : 'Send for engraving'}</button>`;
     }
     paint($app, `<div class="page gpage step${st.step}">${head()}<main class="content">${body}</main>${st.step === 3 && brandBottom(brand) ? `<div class="bfoot">${brandBottom(brand)}</div>` : ''}<div class="bar">${bar}</div></div>`);
     bind();
@@ -706,7 +706,7 @@ async function guestForm(eventId) {
     const phone = textsOn(ev).placed || textsOn(ev).ready || textsOn(ev).thanks ? normPhone(st.phone) : '';
     if (phone === null) { document.getElementById('err').textContent = "That number doesn't look right. Texts go to US numbers only: use 10 digits, or leave it blank."; document.getElementById('ph')?.focus(); return; }
     const it = curItem();
-    if (st.sending) return;
+    if (st.sending || st.held) return;
     // Same phone, same name and item in the last 10 minutes: most likely the same order sent twice (a guest who saw an
     // error, or tapped Try again). Check before sending another.
     const twin = myOrders(eventId).find(o => o.at && Date.now() - o.at < 10 * 60 * 1000 && o.item === it?.id && !o.failed
@@ -776,9 +776,13 @@ async function guestForm(eventId) {
     if (!itemGone) setItem(st.item); else { st.item = null; setItem(firstAvail(curCat())?.id); }
     // Past the first screen and their pick just went away: say so, then take them back to choose again.
     if (st.step > 1 && JSON.stringify([st.item, st.opts]) !== before) {
-      const err = document.getElementById('err');
-      if (err) err.textContent = itemGone ? 'That just sold out. Pick another and your name will carry over.' : 'One of your choices just came off the menu. Pick again and your name will carry over.';
-      const to = itemGone ? 1 : 2; setTimeout(() => { if (!st.sending) { st.step = Math.min(st.step, to); render(); } }, 1600); return;
+      const msg = itemGone ? 'That just sold out. Pick another and your name will carry over.' : 'One of your choices just came off the menu. Pick again and your name will carry over.';
+      const to = itemGone ? 1 : 2;
+      if (st.step === 3) { // say why on the Send screen (Send locked), then take them back
+        st.held = true; render(); const err = document.getElementById('err'); if (err) err.textContent = msg;
+        setTimeout(() => { st.held = false; st.step = Math.min(st.step, to); render(); }, 1600); return;
+      }
+      st.step = Math.min(st.step, to); render(); toast(msg); return;
     }
     const nm = document.getElementById('nm');
     if (document.activeElement === nm) { if (!typingHeld) { typingHeld = true; nm.addEventListener('blur', () => { typingHeld = false; render(); }, { once: true }); } return; }
