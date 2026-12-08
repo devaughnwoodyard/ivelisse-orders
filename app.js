@@ -613,7 +613,7 @@ async function guestForm(eventId) {
   // Categories with at least one piece this event offers (and every option group still has a choice on).
   const menu = () => CAT.categories.map(c => ({ c, items: c.items.filter(it => offered(ev, it.id) && groupsFor(ev, it).every(g => choicesFor(ev, it, g).length)) })).filter(x => x.items.length);
   let cats = menu();
-  const fonts = fontKeys(ev), maxc = maxChars(ev), nameLabel = ev.nameLabel || 'Personalization';
+  const fonts = fontKeys(ev), maxc = () => maxChars(ev, st.item), nameLabel = ev.nameLabel || 'Personalization';
   // Sold-out pieces stay on the menu, greyed out. Counts arrive live; until they do nothing shows sold out
   // except pieces turned off by hand (the order still gets checked again on Send).
   let stock = {}, stockSig = null;
@@ -657,11 +657,12 @@ async function guestForm(eventId) {
         ${items.length && items.every(p => sold(p.id)) ? `<p class="note" style="text-align:center">Everything here is sold out${cats.length > 1 ? '. Try another one above.' : '. Thanks for stopping by.'}</p>` : ''}`;
       bar = `<button class="btn" id="next" type="button" ${it && !sold(it.id) ? '' : 'disabled'}>Personalize it</button>`;
     } else if (st.step === 2) {
+      if (st.name.length > maxc()) st.name = st.name.slice(0, maxc()); // a shorter limit on the newly picked item
       // A group with a single choice left is decided already; it still shows on the review step.
       const nameBlock = `<fieldset class="sect"><legend>personalize it</legend>
           <label class="lbl" for="nm">${esc(nameLabel)}</label>
-          <input id="nm" class="namefield" placeholder="Name or initials" maxlength="${maxc}" autocomplete="off" autocapitalize="words" spellcheck="false" value="${esc(st.name)}">
-          <div class="count" id="cnt">${st.name.length} / ${maxc}</div>
+          <input id="nm" class="namefield" placeholder="Name or initials" maxlength="${maxc()}" autocomplete="off" autocapitalize="words" spellcheck="false" value="${esc(st.name)}">
+          <div class="count" id="cnt">${st.name.length} / ${maxc()}</div>
           ${fonts.length > 1 ? radios('font', fonts.map(k => [k, FONTS[k]]), st.font, 'seg') : ''}</fieldset>`;
       const blocks = orderBlocks(ev, [{ id: 'name', html: nameBlock }, ...groupsFor(ev, it).filter(g => choicesFor(ev, it, g).length > 1).map(g => ({ id: 'q:' + g.id, html: groupHTML(it, g) }))]);
       body = `${stepsHTML()}
@@ -691,7 +692,7 @@ async function guestForm(eventId) {
     const nm = document.getElementById('nm');
     if (nm) nm.oninput = () => {
       st.name = nm.value.replace(/^\s+/, '');
-      document.getElementById('cnt').textContent = `${st.name.length} / ${maxc}`;
+      document.getElementById('cnt').textContent = `${st.name.length} / ${maxc()}`;
       document.getElementById('next').disabled = !st.name.trim();
     };
     const go = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
@@ -702,7 +703,7 @@ async function guestForm(eventId) {
     const ph = document.getElementById('ph'); if (ph) ph.oninput = () => { st.phone = ph.value; document.getElementById('err').textContent = ''; };
   }
   async function submit() {
-    const name = st.name.trim().slice(0, maxc);
+    const name = st.name.trim().slice(0, maxc());
     const phone = textsOn(ev).placed || textsOn(ev).ready || textsOn(ev).thanks ? normPhone(st.phone) : '';
     if (phone === null) { document.getElementById('err').textContent = "That number doesn't look right. Texts go to US numbers only: use 10 digits, or leave it blank."; document.getElementById('ph')?.focus(); return; }
     const it = curItem();
@@ -1395,7 +1396,7 @@ const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date ||
 // The parts of an event's setup that carry over to the next one.
 const setupFrom = src => ({ engravers: [...(src.engravers || [])], pickupNote: src.pickupNote || 'at the engraving table',
   items: Object.fromEntries(allPieces().map(({ it }) => [it.id, offered(src, it.id)])), hidden: dropHidden(src.hidden),
-  ...(src.maxChars ? { maxChars: src.maxChars } : {}), ...(src.followLink ? { followLink: src.followLink } : {}), ...(src.thanksOn === false ? { thanksOn: false } : {}), ...(src.textPlacedOn === false ? { textPlacedOn: false } : {}), ...(src.textReadyOn === false ? { textReadyOn: false } : {}), ...(src.qty ? { qty: { ...src.qty } } : {}), ...(src.theme ? { theme: { ...src.theme } } : {}), ...(src.nameLabel ? { nameLabel: src.nameLabel } : {}), ...(Array.isArray(src.fonts) ? { fonts: [...src.fonts] } : {}),
+  ...(src.maxChars ? { maxChars: src.maxChars } : {}), ...(src.maxBy ? { maxBy: { ...src.maxBy } } : {}), ...(src.followLink ? { followLink: src.followLink } : {}), ...(src.thanksOn === false ? { thanksOn: false } : {}), ...(src.textPlacedOn === false ? { textPlacedOn: false } : {}), ...(src.textReadyOn === false ? { textReadyOn: false } : {}), ...(src.qty ? { qty: { ...src.qty } } : {}), ...(src.theme ? { theme: { ...src.theme } } : {}), ...(src.nameLabel ? { nameLabel: src.nameLabel } : {}), ...(Array.isArray(src.fonts) ? { fonts: [...src.fonts] } : {}),
   ...(Array.isArray(src.blockOrder) ? { blockOrder: [...src.blockOrder] } : {}), ...(src.preview === false ? { preview: false } : {}) });
 
 // ---------- branding images ----------
@@ -1524,7 +1525,7 @@ function confirmBox(msg, ok = 'Confirm', kind = 'danger') {
 // Page order on the guest form after the item: the name box and each question, as the event sets it.
 const orderBlocks = (ev, blocks) => { const o = (ev && ev.blockOrder) || []; return blocks.map((b, i) => ({ b, k: o.includes(b.id) ? o.indexOf(b.id) : 1000 + i })).sort((a, c) => a.k - c.k).map(x => x.b); };
 const fontKeys = ev => { const f = Array.isArray(ev?.fonts) ? ev.fonts.filter(k => FONTS[k]) : []; return f.length ? f : Object.keys(FONTS); };
-const maxChars = ev => Math.min(30, Math.max(1, +(ev && ev.maxChars) || 14));
+const maxChars = (ev, item) => Math.min(30, Math.max(1, +((ev?.maxBy || {})[item]) || +(ev && ev.maxChars) || 14));
 
 const goUrl = () => `${baseUrl()}#/go`;
 
@@ -1684,7 +1685,7 @@ function menuTree(cat, { changed, rerender, st, stockNow = () => ({}) }) {
     const nameBlk = `<div class="gblk gq" data-blk="name">${grip}<div class="glegend">personalize it</div>
         <div class="gnamefld">${ed('data-nlabel', 0, st.nameLabel || 'Personalization', 'Personalization')}
           <div class="gnamebox">Name or initials</div>
-          <label class="gmax">Max characters <input type="number" min="1" max="30" inputmode="numeric" data-maxc value="${esc(st.maxChars)}"></label></div>
+          <label class="gmax">Max characters${it ? ` for ${esc((it.label || 'this item').toLowerCase())}` : ''} <input type="number" min="1" max="30" inputmode="numeric" data-maxc value="${esc(it?.id && st.maxBy[it.id] || st.maxChars)}"></label></div>
         <div class="gfonts"><span>Lettering guests can pick</span>${Object.entries(FONTS).map(([k, l]) => `<label class="gfont"><input type="checkbox" data-fontk="${k}" ${st.fonts.includes(k) ? 'checked' : ''}><b data-font="${k}">${esc(l)}</b></label>`).join('')}</div>
         <small class="hint">${st.fonts.length === 1 ? `Guests won't see a choice: everything is ${esc(FONTS[st.fonts[0]].toLowerCase())}.` : 'Guests pick one. Required: at least 1 character.'}</small></div>`;
     const qBlks = it ? it.groups.map((g, qi) => ({ id: blockId(g, qi), html: `<div class="gblk gq ${g._hid ? 'ghid' : ''}" data-blk="${blockId(g, qi)}">${grip}
@@ -1822,7 +1823,7 @@ function menuTree(cat, { changed, rerender, st, stockNow = () => ({}) }) {
     root.querySelectorAll('[data-addch]').forEach(b => b.onclick = () => { const q = +b.dataset.addch, g = P().groups[q]; g.choices.push({ label: '', _new: true, ...(colored(g) ? { color: '#cccccc' } : {}) }); focus = { t: 'ch', q, x: g.choices.length - 1 }; changed(true); rerender(); editNow(`[data-cname="${q}.${g.choices.length - 1}"]`); });
     // Event-level settings for the name box.
     const nl = root.querySelector('[data-nlabel]'); if (nl) nl.oninput = () => { const v = nl.textContent.trim(); st.nameLabel = v === 'Personalization' ? '' : v; changed(false); };
-    const mc = root.querySelector('[data-maxc]'); if (mc) mc.oninput = () => { const v = Math.round(+mc.value); if (v >= 1 && v <= 30) { st.maxChars = v; changed(false); } };
+    const mc = root.querySelector('[data-maxc]'); if (mc) mc.oninput = () => { const v = Math.round(+mc.value); if (v >= 1 && v <= 30) { const id = P()?.id; if (id) st.maxBy[id] = v; else st.maxChars = v; changed(false); } };
     root.querySelectorAll('[data-fontk]').forEach(cb => cb.onchange = () => {
       const on = Object.keys(FONTS).filter(k => root.querySelector(`[data-fontk="${k}"]`).checked);
       if (!on.length) { cb.checked = true; toast('Keep at least one lettering style.'); return; }
@@ -1955,7 +1956,7 @@ async function setupPage(eventId) {
   try { const l = await getDoc(lastFollowRef()); lastLink = l.exists() ? (l.data().link || '') : ''; } catch (e) {}
   try { if (!(await readFollow(followRef(eventId), followImgRef(eventId)))) await readFollow(lastFollowRef(), lastFollowImgRef()); } catch (e) {}
   const st = { theme: themeOf(ev), thanksOn: ev.thanksOn !== false, textPlacedOn: ev.textPlacedOn !== false, textReadyOn: ev.textReadyOn !== false, followLink: reviewLink(ev.followLink || lastLink), preview: ev.preview !== false, name: ev.name || '', date: ev.date || '', open: ev.open !== false, engravers: [...(ev.engravers || [])], pickupNote: ev.pickupNote || 'at the engraving table', pin: savedPin,
-    maxChars: maxChars(ev), nameLabel: ev.nameLabel || '', fonts: fontKeys(ev), blockOrder: [...(ev.blockOrder || [])] };
+    maxChars: maxChars(ev), maxBy: { ...(ev.maxBy || {}) }, nameLabel: ev.nameLabel || '', fonts: fontKeys(ev), blockOrder: [...(ev.blockOrder || [])] };
   // Working copy of the menu, carrying this event's on/off switches.
   const cat = JSON.parse(JSON.stringify(CAT));
   let embAdded = false;
@@ -2227,7 +2228,7 @@ async function setupPage(eventId) {
       const { clean, items, hidden, qty, soldOut } = tree.finalize();
       if (catDirty) { await setDoc(doc(db, 'config', 'catalog'), { categories: clean, updatedAt: serverTimestamp(), by: user.email }); CAT = { categories: clean }; catLoading = Promise.resolve(); catDirty = false; }
       await updateDoc(doc(db, 'events', eventId), { name: st.name.trim(), date: st.date, pickupNote: st.pickupNote.trim() || 'at the engraving table', open: st.open, preview: st.preview,
-        engravers: st.engravers, items, hidden, qty, soldOut, maxChars: st.maxChars, nameLabel: st.nameLabel.trim(), thanksOn: st.thanksOn, textPlacedOn: st.textPlacedOn, textReadyOn: st.textReadyOn, theme: { ...st.theme }, followLink: st.followLink.trim() || FOLLOW_URL, fonts: st.fonts, blockOrder: st.blockOrder, updatedAt: serverTimestamp() });
+        engravers: st.engravers, items, hidden, qty, soldOut, maxChars: st.maxChars, maxBy: { ...st.maxBy }, nameLabel: st.nameLabel.trim(), thanksOn: st.thanksOn, textPlacedOn: st.textPlacedOn, textReadyOn: st.textReadyOn, theme: { ...st.theme }, followLink: st.followLink.trim() || FOLLOW_URL, fonts: st.fonts, blockOrder: st.blockOrder, updatedAt: serverTimestamp() });
       if ((st.followLink.trim() || FOLLOW_URL) !== lastLink) { try { await setDoc(lastFollowRef(), { link: st.followLink.trim() || FOLLOW_URL, updatedAt: serverTimestamp() }, { merge: true }); lastLink = st.followLink.trim() || FOLLOW_URL; } catch (e) {} }
       const headChanged = savedName !== st.name.trim() || savedOpen !== st.open;
       savedEngravers = [...st.engravers]; savedName = st.name.trim(); savedOpen = st.open;
