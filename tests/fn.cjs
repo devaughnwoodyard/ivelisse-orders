@@ -38,6 +38,7 @@ const R = []; let area = ''; const ok = (n, c, d = '') => { R.push({ area, name:
   await updated('p1', { status: 'done', num: null }, { num: 7 }); ok('renumbering a ready order does not text', sent.length === 0);
   await O('p7', { phone: '+12145550107', textOptIn: true }); sent = []; await updated('p7', { status: 'progress' }, { status: 'done' });
   ok('ready text for an order with no number leaves the number out', sent.length === 1 && /your gold tin is ready!/.test(sent[0].Body), JSON.stringify(sent));
+  await db.doc(`events/${EV}/orders/p7`).delete(); // keep it out of the thank-you checks below
   area = 'text 3: thank-you';
   ok('scheduled for 9 AM Central every day', fns.textThanks.__opts.schedule === '0 9 * * *' && fns.textThanks.__opts.timeZone === 'America/Chicago');
   await O('t1', { name: 'Done', status: 'done', phone: '+12145550201', textOptIn: true });
