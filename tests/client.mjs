@@ -241,7 +241,7 @@ await step('stock', async () => {
   ok('all three texts off: the form does not ask for a phone number', (await q.locator('#ph').count()) === 0);
   await E.update({ textReadyOn: true });
   await q.reload(); await q.waitForSelector('#next'); await q.click('#next'); await q.fill('#nm', 'OneText'); await q.click('#next');
-  ok('only the ready text on: asks for a number and says up to 1 text', (await q.locator('#ph').count()) === 1 && /Up to 1 order text from/.test(await txt(q)), (await txt(q)).slice(-400));
+  ok('only the ready text on: asks for a number and says up to 1 text', (await q.locator('#ph').count()) === 1 && /Up to 1 order text from/.test(await txt(q)) && /Skip the wait: get a text when it's ready/.test(await txt(q)) && /optional/.test(await txt(q)), (await txt(q)).slice(-400));
   await E.update({ textPlacedOn: true, thanksOn: true, soldOut: {}, 'items.journal': true, 'items.bagtag': false });
   await S.c.close();
 });
