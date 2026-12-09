@@ -677,7 +677,8 @@ async function guestForm(eventId) {
           ${groupsFor(ev, it).map(g => `<div><dt>${esc(g.label)}</dt><dd>${esc(g.choices.find(c => c.id === st.opts[g.id])?.label || '')}</dd></div>`).join('')}
           <div><dt>Lettering</dt><dd>${esc(FONTS[st.font])}</dd></div>
           </dl></div>
-        ${nTexts ? `<div class="optin"><label class="lbl" for="ph">${tx.ready ? "Want a text when it's ready?" : 'Want a text about your order?'} <span>optional</span></label>
+        ${nTexts ? `<div class="optin"><label class="lbl" for="ph">${tx.ready ? "Skip the wait: get a text when it's ready" : 'Get a text about your order'} <span>optional</span></label>
+          ${tx.ready ? `<p class="fine" style="text-align:center;margin-top:0">Enjoy the event and we'll text you the moment your piece is done.</p>` : ''}
           <input id="ph" class="phonefield" type="tel" inputmode="tel" autocomplete="tel" placeholder="Your phone number here" value="${esc(st.phone)}">
           <p class="fine" style="text-align:center">Up to ${nTexts} order text${nTexts === 1 ? '' : 's'} from Ivelisse Designs. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help. <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="sms-terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a></p></div>` : ''}
         <p class="err" id="err" role="alert"></p>`;
