@@ -68,7 +68,7 @@ await step('rapid', async () => {
   const shown = await names(S);
   ok('…showing exactly Principal\'s orders', JSON.stringify(shown.sort()) === JSON.stringify((await live(PR)).map(o => o.name).sort()), JSON.stringify(shown));
   ok('…every Principal order numbered once, no repeats', await until(async () => { const n = (await live(PR)).map(o => o.num); return n.every(Boolean) && new Set(n).size === n.length; }, 10000), (await live(PR)).map(o => o.num).join(','));
-  ok('…no lanes or cards drawn twice', await S.locator('.lane').count() === 4 && new Set(shown).size === shown.length, `${await S.locator('.lane').count()} lanes`);
+  ok('…no lanes or cards drawn twice', await S.locator('.lane:not(.arch)').count() === 4 && await S.locator('.lane.arch').count() === 1 && new Set(shown).size === shown.length, `${await S.locator('.lane').count()} lanes`);
   await S.goto(BASE + '#/board/' + TT); await S.waitForSelector('.lanes');
   ok('…and TikTok\'s orders (including ones that came in mid-switching) are all numbered once', await until(async () => { const n = (await live(TT)).map(o => o.num); return n.every(Boolean) && new Set(n).size === n.length; }, 10000), (await live(TT)).map(o => o.num).join(','));
   ok('…no order changed status during the switching', (await live(PR)).filter(o => o.status !== 'queue').length === 1 && (await live(TT)).every(o => o.status === 'queue'));
