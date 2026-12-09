@@ -1162,7 +1162,7 @@ async function confirmResetDemo(exists) {
 const mvId = () => Math.random().toString(36).slice(2, 10);
 async function boardPage(eventId) {
   setPhotoEvent(eventId);
-  let ev = null, orders = [], fromCache = false, lastQueueSig = '', dragging = false, openWho = null, pickupQuery = '';
+  let ev = null, orders = [], fromCache = false, lastQueueSig = '', dragging = false, openWho = null, pickupQuery = '', archOpen = false;
   setupPill();
   const me = staffName(eventId);
   let stalled = false;
@@ -1254,6 +1254,11 @@ async function boardPage(eventId) {
     return `<div class="rc" data-id="${o.id}"><button class="rmx" type="button" data-remove="${o.id}" aria-label="Remove ${esc(o.name)}'s order from the board">✕</button><div><div class="nm">${esc(o.name)} <span class="cd">#${orderNo(o)}</span></div><div class="ds">${esc(describe(ev, o))}${o.engraver ? ' • ' + esc(o.engraver) : ''}</div></div>
       <button class="pk2" type="button" data-picked="${o.id}">Picked up</button>${pendChip(o)}</div>`;
   }
+  function archCard(o) {
+    const pk = tsDate(o.pickedAt), m = pk ? Math.max(0, Math.round((Date.now() - pk) / 60000)) : null;
+    return `<div class="ac" data-id="${o.id}"><div><div class="nm">${esc(o.name)} <span class="cd">#${orderNo(o)}</span></div><div class="ds">${esc(describe(ev, o))}${o.engraver ? ' • ' + esc(o.engraver) : ''}${m != null ? ` • picked up ${m} min ago` : ''}</div></div>
+      <button class="unpk" type="button" data-unpick="${o.id}" aria-label="Send ${esc(o.name)}'s order back to Ready">Back to ready</button>${pendChip(o)}</div>`;
+  }
   let force = false;
   function render(again = false) {
     if (again === true) force = true;
@@ -1262,6 +1267,8 @@ async function boardPage(eventId) {
     if (!ev) { $app.innerHTML = `<div class="page"><p class="note" style="padding:40px">Loading board…</p></div>`; return; }
     const dlgOpen = document.getElementById('pk')?.open; const qv = document.getElementById('find')?.value ?? pickupQuery;
     const q = orders.filter(o => o.status === 'queue'), ready = orders.filter(o => o.status === 'done');
+    // Picked-up archive, newest pickup first.
+    const arch = orders.filter(o => o.status === 'picked').sort((a, b) => (tsDate(b.pickedAt) || 0) - (tsDate(a.pickedAt) || 0));
     const n = { q: q.length, p: orders.filter(o => o.status === 'progress').length, r: ready.length, x: orders.filter(o => o.status === 'picked').length };
     // Pieces held by someone no longer on the event still need a home on screen.
     const names = [...staff(), ...new Set(orders.filter(o => o.status === 'progress' && o.engraver && !staff().includes(o.engraver)).map(o => o.engraver))];
@@ -1279,6 +1286,9 @@ async function boardPage(eventId) {
             </section>`; }).join('')}
         <section class="lane ready" aria-label="Ready for pickup"><h2>ready <small>${n.r}</small></h2>
           <div class="drop" data-status="done" data-engraver="">${ready.map(readyCard).join('') || '<p class="note">Nothing waiting for pickup.</p>'}</div></section>
+        <section class="lane arch" aria-label="Picked up"><details id="archd" ${archOpen ? 'open' : ''}><summary><h2>picked up <small>${n.x}</small></h2></summary>
+          <div class="archlist">${arch.map(archCard).join('') || '<p class="note">Nothing picked up yet.</p>'}</div>
+          <p class="note" style="font-size:.8125rem;text-align:left">Marked picked up by mistake? Tap Back to ready.</p></details></section>
       </main>
       <dialog class="pickup" id="pk" aria-labelledby="pkt"><div class="pk-in">
         <h2 id="pkt"><span>ready for <em>pickup</em></span><button class="close" id="pkx" type="button" aria-label="Close">×</button></h2>
@@ -1306,6 +1316,8 @@ async function boardPage(eventId) {
     document.querySelectorAll('[data-return]').forEach(b => b.onclick = () => move(b.dataset.return, 'queue'));
     document.querySelectorAll('[data-ready]').forEach(b => b.onclick = () => move(b.dataset.ready, 'done'));
     document.querySelectorAll('[data-picked]').forEach(b => b.onclick = () => pickedUp(b.dataset.picked));
+    document.querySelectorAll('[data-unpick]').forEach(b => b.onclick = () => { const id = b.dataset.unpick; move(id, 'done', null, true); toast(`#${orderNo(orders.find(x => x.id === id) || { id })} back in Ready`); });
+    const ad = document.getElementById('archd'); if (ad) ad.ontoggle = () => { archOpen = ad.open; };
     document.querySelectorAll('[data-remove]').forEach(b => b.onclick = () => { const id = b.dataset.remove, o = orders.find(x => x.id === id); move(id, 'removed'); toast(`#${orderNo(o || { id })} removed`, { label: 'Undo', run: () => move(id, 'done', null, true) }); });
     document.getElementById('clr').onclick = async () => {
       const live = orders.filter(o => o.status !== 'removed');

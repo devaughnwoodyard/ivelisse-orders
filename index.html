@@ -169,6 +169,16 @@ legend{font:400 1.3125rem var(--display);color:var(--ink);text-align:center;widt
   .lane .drop{flex:1;min-height:140px}
 }
 .lane{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* Phones: each engraver's pieces first, then the queue to pull from, then ready, then the picked-up archive. */
+@media (max-width:699px){.lanes>.lane.staff{order:1}.lanes>.lane.q{order:2}.lanes>.lane.ready{order:3}.lanes>.lane.arch{order:4}}
+@media (orientation:portrait) and (min-width:700px){.lanes>.lane.arch{grid-column:1/-1}}
+@media (orientation:landscape) and (min-width:700px){.lanes>.lane.arch{display:none}}
+.lane.arch summary{list-style:none;cursor:pointer}.lane.arch summary::-webkit-details-marker{display:none}
+.lane.arch summary h2{color:var(--muted)}.lane.arch summary h2::after{content:'▾';font:600 .875rem var(--body);margin-left:auto}.lane.arch details[open] summary h2::after{content:'▴'}
+.archlist{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.ac{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(255,255,255,.6);border-radius:12px;padding:10px 12px;opacity:.85}
+.ac .nm{font:700 1rem var(--body)}.ac .ds{font-size:.8125rem;color:var(--muted)}
+.unpk{flex:none;min-height:44px;padding:0 14px;border-radius:999px;border:1.5px solid var(--ok);background:transparent;color:var(--ok);font:700 .875rem var(--body);cursor:pointer}
 .lane h2{font:400 1.625rem var(--display);margin:0;display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .lane h2 small{font:600 .8125rem var(--body);color:var(--muted)}
 .drop{display:flex;flex-direction:column;gap:8px;min-height:60px}

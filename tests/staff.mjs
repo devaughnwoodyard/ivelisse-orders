@@ -238,5 +238,26 @@ await step('back', async () => {
   ok('no sideways scroll with the Back button', await noHScroll(ph.p));
   await shot(ph.p, 'pov-back-phone'); await ph.c.close(); await g.c.close();
 });
+setArea('phone board');
+await step('phone-board', async () => {
+  const P = await fresh({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const b = P.p; await signIn(b, TT, 'Steph');
+  const g = await place(TT, 'Phoebe'); await until(() => card(b, 'Phoebe').count(), 8000);
+  const ys = async sel => (await b.locator(sel).first().boundingBox())?.y ?? -1;
+  const [st, qq, rd, ar] = [await ys('.lane.staff'), await ys('.lane.q'), await ys('.lane.ready'), await ys('.lane.arch')];
+  ok('on a phone: engravers first, then queue, then ready, then picked up', st >= 0 && st < qq && qq < rd && rd < ar, JSON.stringify([st, qq, rd, ar]));
+  await adb.doc(`events/${TT}/orders/${g.id}`).update({ status: 'done', engraver: 'Steph' });
+  await until(() => b.locator('.lane.ready .rc').filter({ hasText: 'Phoebe' }).count(), 6000);
+  await b.locator('.lane.ready .rc').filter({ hasText: 'Phoebe' }).locator('[data-picked]').click();
+  ok('picked up goes to the picked-up archive', await until(async () => (await getO(TT, g.id)).status === 'picked', 6000));
+  await b.click('.lane.arch summary');
+  ok('archive opens and lists it', await until(() => b.locator('.lane.arch .ac').filter({ hasText: 'Phoebe' }).count(), 4000));
+  await b.locator('.lane.arch .ac').filter({ hasText: 'Phoebe' }).locator('[data-unpick]').click();
+  ok('Back to ready sends it back to Ready', await until(async () => (await getO(TT, g.id)).status === 'done' && await b.locator('.lane.ready .rc').filter({ hasText: 'Phoebe' }).count(), 6000));
+  ok('archive stays open after the update', await b.locator('#archd[open]').count() === 1);
+  ok('no sideways scroll on the phone board', await noHScroll(b));
+  await shot(b, 'board-phone'); await P.c.close(); await g.c.close();
+});
+const IP2 = await fresh(IPAD); await signIn(IP2.p, TT, 'Steph');
+ok('iPad landscape board unchanged: no archive column', !(await IP2.p.locator('.lane.arch').isVisible())); await IP2.c.close();
 ok('no script errors on staff pages', errs.filter(e => !/access control checks|Beacon API|Blocked by Web Inspector/.test(e)).length === 0, errs.slice(0, 5).join(' || '));
 summary(); await closeAll(); process.exit(0);
