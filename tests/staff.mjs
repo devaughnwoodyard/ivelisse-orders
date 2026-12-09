@@ -244,6 +244,11 @@ await step('phone-board', async () => {
   const g = await place(TT, 'Phoebe'); await until(() => card(b, 'Phoebe').count(), 8000);
   const ys = async sel => (await b.locator(sel).first().boundingBox())?.y ?? -1;
   const [st, qq, rd, ar] = [await ys('.lane.staff'), await ys('.lane.q'), await ys('.lane.ready'), await ys('.lane.arch')];
+  const pr = await ys('.prog');
+  ok('progress bar sits above the engravers', pr >= 0 && pr < st, JSON.stringify([pr, st]));
+  const lab = await b.locator('.prog .plab').innerText(), os = (await orders(TT)).filter(o => o.status !== 'removed');
+  const fin = os.filter(o => o.status === 'done' || o.status === 'picked').length;
+  ok('progress bar counts finished out of all orders', lab.includes(`${fin} of ${os.length} finished`) && await b.locator('.prog').getAttribute('aria-valuenow') === String(fin), lab);
   ok('on a phone: engravers first, then queue, then ready, then picked up', st >= 0 && st < qq && qq < rd && rd < ar, JSON.stringify([st, qq, rd, ar]));
   await adb.doc(`events/${TT}/orders/${g.id}`).update({ status: 'done', engraver: 'Steph' });
   await until(() => b.locator('.lane.ready .rc').filter({ hasText: 'Phoebe' }).count(), 6000);

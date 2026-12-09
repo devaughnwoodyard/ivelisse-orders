@@ -1259,6 +1259,15 @@ async function boardPage(eventId) {
     return `<div class="ac" data-id="${o.id}"><div><div class="nm">${esc(o.name)} <span class="cd">#${orderNo(o)}</span></div><div class="ds">${esc(describe(ev, o))}${o.engraver ? ' • ' + esc(o.engraver) : ''}${m != null ? ` • picked up ${m} min ago` : ''}</div></div>
       <button class="unpk" type="button" data-unpick="${o.id}" aria-label="Send ${esc(o.name)}'s order back to Ready">Back to ready</button>${pendChip(o)}</div>`;
   }
+  // Whole-event progress: finished (ready + picked up) and engraving now, out of every order still on the board.
+  function progHTML(n) {
+    const total = n.q + n.p + n.r + n.x, fin = n.r + n.x;
+    if (!total) return '';
+    const pc = v => (v / total * 100).toFixed(2) + '%';
+    return `<div class="prog" role="progressbar" aria-label="Orders finished" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${fin}">
+      <div class="pbar"><i class="pf" style="width:${pc(fin)}"></i><i class="pe" style="width:${pc(n.p)}"></i></div>
+      <div class="plab"><b>${fin} of ${total} finished</b><span>${n.p} engraving • ${n.q} waiting</span></div></div>`;
+  }
   let force = false;
   function render(again = false) {
     if (again === true) force = true;
@@ -1277,6 +1286,7 @@ async function boardPage(eventId) {
         <div class="k"><span><b>${n.q}</b>waiting</span><span><b>${n.p}</b>in progress</span><span><b>${n.x}</b>picked up</span>
           <button class="pu" id="openpk" type="button">Find by code ›</button><button class="pu clr" type="button" data-copylink="${esc(guestUrl(eventId))}">Copy order link</button><a class="pu clr" id="bpov" href="#/e/${encodeURIComponent(eventId)}">Client's POV</a><button class="pu clr" id="clr" type="button">Clear board</button>
           <span class="lv ${online() ? '' : 'off'}"><i aria-hidden="true"></i>${online() ? 'Live' : navigator.onLine && !fromCache ? 'Weak signal • moves save on this iPad' : 'Offline • moves save on this iPad'}</span></div>${WAVE(1180)}</header>
+      ${progHTML(n)}
       <main class="lanes">
         <section class="lane q" aria-label="Queue"><h2>queue <small>${n.q}</small></h2>
           <div class="drop" data-status="queue" data-engraver="">${q.map(queueCard).join('') || '<p class="note">No one waiting.</p>'}</div></section>
