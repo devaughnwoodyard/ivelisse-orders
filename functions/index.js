@@ -63,7 +63,8 @@ exports.textOrderReady = onDocumentUpdated({ document: 'events/{eventId}/orders/
   if (!o.phone || !o.textOptIn || !usPhone(o.phone) || o.demo) return;
   const ev = (await db.doc(`events/${e.params.eventId}`).get()).data() || {};
   if (ev.textReadyOn === false) return;
-  const body = `Ivelisse Designs: ${o.name}, your ${itemName(o)} is ready! Pick it up ${ev.pickupNote || 'at the engraving table'}. Reply STOP to opt out.`;
+  const no = o.num ? `, #${String(o.num).padStart(2, '0')}` : '';
+  const body = `Ivelisse Designs: ${o.name}, your ${itemName(o)}${no} is ready! Pick it up ${ev.pickupNote || 'at the engraving table'}. Reply STOP to opt out.`;
   try { const sid = await sendText(o.phone, body); await e.data.after.ref.update({ textReadySid: sid }); }
   catch (err) { logger.error('ready text failed', e.params.eventId, e.params.orderId, err.message); }
 });
