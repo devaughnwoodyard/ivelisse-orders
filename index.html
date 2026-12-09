@@ -144,6 +144,11 @@ legend{font:400 1.3125rem var(--display);color:var(--ink);text-align:center;widt
 
 /* board */
 .boardpage{min-height:100dvh;display:flex;flex-direction:column}
+.prog{padding:6px 16px 2px;display:flex;flex-direction:column;gap:5px}
+.pbar{display:flex;height:12px;border-radius:999px;background:var(--line);overflow:hidden}
+.pbar i{display:block;height:100%;transition:width .4s ease}.pbar .pf{background:var(--ok)}.pbar .pe{background:var(--warn);opacity:.55}
+.plab{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:.8125rem;color:var(--muted)}.plab b{color:var(--ok);font-size:.875rem}
+@media (orientation:landscape) and (min-width:700px){.prog{padding:4px 14px 0;flex-direction:row;align-items:center;gap:12px}.prog .pbar{flex:1;height:10px}.prog .plab{flex:none;gap:12px}}
 .bh{background:var(--band);color:#fff;display:flex;align-items:center;flex-wrap:wrap;gap:10px 22px;padding:calc(8px + var(--safe-t)) 24px 28px;position:relative}
 .bh .logo{width:84px}
 .bh .t{font:400 1.375rem var(--display)}
