@@ -672,13 +672,14 @@ async function guestForm(eventId) {
       bar = `<button class="btn sec" id="back" type="button">Back</button><button class="btn" id="next" type="button" ${st.name.trim() ? '' : 'disabled'}>Next: one last look</button>`;
     } else {
       body = `${stepsHTML()}
+        <div class="lastlook" role="note"><h2>You're not done yet</h2><p>Please make sure to double check your order before submitting.</p></div>
         <div class="proof">${ev.preview === false ? '' : `<span class="ph">${previewHTML(ev, order())}</span>`}
           <dl class="rows"><div><dt>Name</dt><dd class="nmrow"><b style="font-size:1.125rem">${esc(st.name.trim())}</b><button class="editbtn" id="edit" type="button" aria-label="Edit the name">✎ Edit</button></dd></div><div><dt>Item</dt><dd>${esc(it.label)}</dd></div>
           ${groupsFor(ev, it).map(g => `<div><dt>${esc(g.label)}</dt><dd>${esc(g.choices.find(c => c.id === st.opts[g.id])?.label || '')}</dd></div>`).join('')}
           <div><dt>Lettering</dt><dd>${esc(FONTS[st.font])}</dd></div>
           </dl></div>
         ${nTexts ? `<div class="optin"><label class="lbl" for="ph">${tx.ready ? "Skip the wait: get a text when it's ready" : 'Get a text about your order'} <span>optional</span></label>
-          ${tx.ready ? `<p class="fine" style="text-align:center;margin-top:0">Enjoy the event and we'll text you the moment your piece is done.</p>` : ''}
+          ${tx.ready ? `<p class="optsub">Enjoy the event and we'll text you the moment your piece is done.</p>` : ''}
           <input id="ph" class="phonefield" type="tel" inputmode="tel" autocomplete="tel" placeholder="Your phone number here" value="${esc(st.phone)}">
           <p class="fine" style="text-align:center">Up to ${nTexts} order text${nTexts === 1 ? '' : 's'} from Ivelisse Designs. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help. <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="sms-terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a></p></div>` : ''}
         <p class="err" id="err" role="alert"></p>`;

@@ -274,6 +274,13 @@ dialog.pickup::backdrop{background:rgba(54,54,54,.3)}
 /* optional text opt-in */
 .optin{display:flex;flex-direction:column;gap:6px}
 .optin .lbl span{font:600 .8125rem var(--body);color:var(--muted);margin-left:4px}
+/* Text sign-up: one size up from the other labels so guests notice it. */
+.optin>.lbl{font-size:1.375rem;text-align:center}
+.optsub{font-size:.9375rem;line-height:1.35;color:var(--char);text-align:center;margin:0}
+/* Review step: a clear stop-and-check before sending. */
+.lastlook{text-align:center;padding:10px 14px;border-radius:14px;background:var(--blush);border:1.5px solid var(--warn)}
+.lastlook h2{font:700 1.375rem var(--body);color:var(--warn);margin:0}
+.lastlook p{font-size:.9375rem;line-height:1.35;color:var(--char);margin:4px 0 0}
 .phonefield{border:1px solid #d8c6b8;background:#fff;min-height:52px;padding:0 14px;font:700 1.125rem var(--body);width:100%;border-radius:0}
 .fine{font-size:.75rem;line-height:1.4;color:var(--muted);margin:0}
 .txt{color:var(--ok);font-weight:800}
