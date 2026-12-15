@@ -46,6 +46,7 @@ await step('form', async () => {
   ok('fine print says up to 3 texts', /Up to 3 order texts/.test(t));
   ok("review step says you're not done yet, above the order details", await p.locator('.lastlook h2').innerText() === "you're not done yet" && /double check your order before submitting/.test(await p.locator('.lastlook p').innerText())
     && (await p.locator('.lastlook').boundingBox()).y < (await p.locator('.proof').boundingBox()).y);
+  ok('sign-up lines wrap evenly (no lone word on the last line)', await p.locator('.optsub').evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); const ls = [...r.getClientRects()]; if (ls.length < 2) return true; const last = ls[ls.length - 1].width, first = ls[0].width; return last > first * 0.4; }));
   ok('text sign-up label is bigger than the other labels', parseFloat(await p.locator('.optin>.lbl').evaluate(e => getComputedStyle(e).fontSize)) > 19);
   ok('no sideways scroll, step 3', await noHScroll(p), await overflowers(p));
   await shot(p, 'tt-3');
