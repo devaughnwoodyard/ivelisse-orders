@@ -19,7 +19,7 @@ const R = []; let area = ''; const ok = (n, c, d = '') => { R.push({ area, name:
   await db.doc(`events/${EV}/public/queue`).set({ ids: ['x', 'y', 'p1'] });
   await O('p1', { phone: '+12145550101', textOptIn: true, num: 7 }); await placed('p1');
   ok('one text goes to the guest number from the Dallas number', sent.length === 1 && sent[0].To === '+12145550101' && sent[0].From === '+14693988476', JSON.stringify(sent));
-  ok('wording: thanks, item, order number, STOP/HELP', sent[0]?.Body === "Ivelisse Designs: Thanks, Ava! Your gold tin order #07 is in. Reply STOP to opt out, HELP for help.", sent[0]?.Body);
+  ok('wording: in line, not ready yet, second text promised, STOP/HELP', sent[0]?.Body === "Ivelisse Designs: You're in line, Ava! Order #07 (gold tin) is being made. Enjoy the event and we'll text when it's ready. Reply STOP to opt out, HELP for help.", sent[0]?.Body);
   ok('stray spaces in the saved Twilio keys are trimmed', /Accounts\/ACtest\/Messages/.test(sent[0]?.url || '') && Buffer.from(sent[0].auth.split(' ')[1], 'base64').toString() === 'ACtest:tok');
   ok('order is stamped so the text is not repeated', (await db.doc(`events/${EV}/orders/p1`).get()).data().textPlacedSid === 'SM1');
   sent = []; await O('p2', {}); await placed('p2'); ok('no phone: no text', sent.length === 0);
@@ -30,14 +30,14 @@ const R = []; let area = ''; const ok = (n, c, d = '') => { R.push({ area, name:
   ok('Twilio refusing a number does not crash, and is logged', sent.length === 1 && (global.__logs || []).some(l => /order text failed/.test(l)), JSON.stringify(global.__logs));
   area = 'text 2: ready';
   sent = []; await updated('p1', { status: 'progress' }, { status: 'done' });
-  ok('marking ready sends the ready text with the order number and pickup spot', sent.length === 1 && sent[0].Body === 'Ivelisse Designs: Ava, your gold tin, #07 is ready! Pick it up by the bar. Reply STOP to opt out.', JSON.stringify(sent));
+  ok('marking ready sends the ready text with the order number and pickup spot', sent.length === 1 && sent[0].Body === 'Ivelisse Designs: Your order is READY! Order #07 (gold tin) is waiting for you by the bar. Reply STOP to opt out.', JSON.stringify(sent));
   sent = []; await updated('p1', { status: 'done' }, { status: 'picked' }); ok('picked up: no text', sent.length === 0);
   await updated('p1', { status: 'picked' }, { status: 'done' }); ok('undo of pickup does not text "ready" twice', sent.length === 0, JSON.stringify(sent));
   await updated('p1', { status: 'done' }, { status: 'removed' }); await updated('p1', { status: 'removed' }, { status: 'done' }); ok('clear board then undo does not text again', sent.length === 0);
   await updated('p2', { status: 'progress' }, { status: 'done' }); ok('ready for a guest with no phone: no text', sent.length === 0);
   await updated('p1', { status: 'done', num: null }, { num: 7 }); ok('renumbering a ready order does not text', sent.length === 0);
   await O('p7', { phone: '+12145550107', textOptIn: true }); sent = []; await updated('p7', { status: 'progress' }, { status: 'done' });
-  ok('ready text for an order with no number leaves the number out', sent.length === 1 && /your gold tin is ready!/.test(sent[0].Body), JSON.stringify(sent));
+  ok('ready text for an order with no number leaves the number out', sent.length === 1 && /READY! Your gold tin is waiting for you/.test(sent[0].Body), JSON.stringify(sent));
   await db.doc(`events/${EV}/orders/p7`).delete(); // keep it out of the thank-you checks below
   area = 'text 3: thank-you';
   ok('scheduled for 9 AM Central every day', fns.textThanks.__opts.schedule === '0 9 * * *' && fns.textThanks.__opts.timeZone === 'America/Chicago');
@@ -72,7 +72,10 @@ const R = []; let area = ''; const ok = (n, c, d = '') => { R.push({ area, name:
   ok('ready text off: nothing sent', sent.length === 0, JSON.stringify(sent));
   await db.doc('events/sw-ev').update({ textReadyOn: true });
   await SO('b', { status: 'progress' }); { const ref = db.doc('events/sw-ev/orders/b'); const b = await ref.get(); await ref.update({ status: 'done' }); const a = await ref.get(); await fns.textOrderReady({ data: { before: b, after: a }, params: { eventId: 'sw-ev', orderId: 'b' } }); }
-  ok('ready text back on: sent while order-placed stays off', sent.length === 1 && /is ready/.test(sent[0].Body), JSON.stringify(sent));
+  ok('ready text back on: sent while order-placed stays off', sent.length === 1 && /is READY/.test(sent[0].Body), JSON.stringify(sent));
+  await db.doc('events/sw-ev').update({ textPlacedOn: true, textReadyOn: false });
+  sent = []; await SO('c', { num: 3 }); { const s = await db.doc('events/sw-ev/orders/c').get(); await fns.textOrderPlaced({ data: s, params: { eventId: 'sw-ev', orderId: 'c' } }); }
+  ok('ready text off: order text does not promise a second text', sent.length === 1 && sent[0].Body === "Ivelisse Designs: You're in line, Sam! Order #03 (gold) is being made. Enjoy the event! Reply STOP to opt out, HELP for help.", JSON.stringify(sent));
   area = 'sold-out counts';
   const ST = 'stock-ev'; await db.doc('events/' + ST).set({ name: 'Stock', date: today, qty: { tag: 3 } });
   const wrote = async (id, before, after) => { const ref = db.doc(`events/${ST}/orders/${id}`); if (after) await ref.set(after); else await ref.delete();

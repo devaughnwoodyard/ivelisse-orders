@@ -1047,8 +1047,8 @@ function showTextSim(ev, order, pos, link) {
   const on = textsOn(ev);
   const steps = [
     ...(!on.placed ? [] : [{ meta: `<b>Text Message</b><br>${stamp(at(0))}`, items: [
-      `Ivelisse Designs: Thanks, ${esc(name)}! Your ${esc(piece)} order #${orderNo(order)} is in. Reply STOP to opt out, HELP for help.`] }]),
-    ...(!on.ready ? [] : [{ meta: `${stamp(at(18))}`, items: [`Ivelisse Designs: ${esc(name)}, your ${esc(piece)} is ready! Pick it up ${esc(pick)}. Reply STOP to opt out.`] }]),
+      `Ivelisse Designs: You're in line, ${esc(name)}! Order #${orderNo(order)} (${esc(piece)}) is being made. ${on.ready ? "Enjoy the event and we'll text when it's ready." : 'Enjoy the event!'} Reply STOP to opt out, HELP for help.`] }]),
+    ...(!on.ready ? [] : [{ meta: `${stamp(at(18))}`, items: [`Ivelisse Designs: Your order is READY! Order #${orderNo(order)} (${esc(piece)}) is waiting for you ${esc(pick)}. Reply STOP to opt out.`] }]),
     ...(!on.thanks ? [] : [{ meta: `${stamp(thanksAt)}`, items: [
       `Ivelisse Designs: Hi ${esc(name)}, the @ivelissedesigns team hopes you're enjoying your ${esc(piece)}! We'd be so grateful if you left us a quick review. It keeps us doing what we love. Thank you!<br>${linkA(follow)}<br><br>Reply STOP to opt out.`,
       { card: card('Ivelisse Designs', follow.replace(/^https?:\/\//, '').split('/')[0], `<img src="${FOLLOW_IMG}" alt="" style="width:100%;height:100%;object-fit:cover">`) }] }])
