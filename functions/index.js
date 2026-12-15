@@ -51,7 +51,10 @@ exports.textOrderPlaced = onDocumentCreated({ document: 'events/{eventId}/orders
   let num = o.num;
   for (let i = 0; !num && i < 8; i++) { await new Promise(r => setTimeout(r, 750)); num = (await e.data.ref.get()).data()?.num; }
   const no = num ? `#${String(num).padStart(2, '0')}` : '';
-  const body = `Ivelisse Designs: Thanks, ${o.name}! Your ${itemName(o)} order${no ? ' ' + no : ''} is in. Reply STOP to opt out, HELP for help.`;
+  // Says plainly it isn't ready yet, so guests wait for the second text (only promised when the ready text is on).
+  const what = no ? `Order ${no} (${itemName(o)})` : `Your ${itemName(o)}`;
+  const next = ev.textReadyOn === false ? 'Enjoy the event!' : "Enjoy the event and we'll text when it's ready.";
+  const body = `Ivelisse Designs: You're in line, ${o.name}! ${what} is being made. ${next} Reply STOP to opt out, HELP for help.`;
   try { const sid = await sendText(o.phone, body); await e.data.ref.update({ textPlacedSid: sid }); }
   catch (err) { logger.error('order text failed', eventId, orderId, err.message); }
 });
@@ -63,8 +66,8 @@ exports.textOrderReady = onDocumentUpdated({ document: 'events/{eventId}/orders/
   if (!o.phone || !o.textOptIn || !usPhone(o.phone) || o.demo) return;
   const ev = (await db.doc(`events/${e.params.eventId}`).get()).data() || {};
   if (ev.textReadyOn === false) return;
-  const no = o.num ? `, #${String(o.num).padStart(2, '0')}` : '';
-  const body = `Ivelisse Designs: ${o.name}, your ${itemName(o)}${no} is ready! Pick it up ${ev.pickupNote || 'at the engraving table'}. Reply STOP to opt out.`;
+  const what = o.num ? `Order #${String(o.num).padStart(2, '0')} (${itemName(o)})` : `Your ${itemName(o)}`;
+  const body = `Ivelisse Designs: Your order is READY! ${what} is waiting for you ${ev.pickupNote || 'at the engraving table'}. Reply STOP to opt out.`;
   try { const sid = await sendText(o.phone, body); await e.data.after.ref.update({ textReadySid: sid }); }
   catch (err) { logger.error('ready text failed', e.params.eventId, e.params.orderId, err.message); }
 });
