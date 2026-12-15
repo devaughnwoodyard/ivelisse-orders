@@ -44,7 +44,7 @@ await step('form', async () => {
   const t = await txt(p);
   ok('review shows name, item and every choice', /Avery/.test(t) && /Gold Tin/i.test(t) && /Heart/i.test(t) && /side/i.test(t) && /Print/.test(t), t.slice(0, 300));
   ok('fine print says up to 3 texts', /Up to 3 order texts/.test(t));
-  ok("review step says you're not done yet, above the order details", await p.locator('.lastlook h2').innerText() === "You're not done yet" && /double check your order before submitting/.test(await p.locator('.lastlook p').innerText())
+  ok("review step says you're not done yet, above the order details", await p.locator('.lastlook h2').innerText() === "you're not done yet" && /double check your order before submitting/.test(await p.locator('.lastlook p').innerText())
     && (await p.locator('.lastlook').boundingBox()).y < (await p.locator('.proof').boundingBox()).y);
   ok('text sign-up label is bigger than the other labels', parseFloat(await p.locator('.optin>.lbl').evaluate(e => getComputedStyle(e).fontSize)) > 19);
   ok('no sideways scroll, step 3', await noHScroll(p), await overflowers(p));
