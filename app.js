@@ -672,7 +672,7 @@ async function guestForm(eventId) {
       bar = `<button class="btn sec" id="back" type="button">Back</button><button class="btn" id="next" type="button" ${st.name.trim() ? '' : 'disabled'}>Next: one last look</button>`;
     } else {
       body = `${stepsHTML()}
-        <div class="lastlook" role="note"><h2>You're not done yet</h2><p>Please make sure to double check your order before submitting.</p></div>
+        <div class="lastlook" role="note"><h2>you're not <em>done</em> yet</h2><p>Please make sure to double check your order before submitting.</p></div>
         <div class="proof">${ev.preview === false ? '' : `<span class="ph">${previewHTML(ev, order())}</span>`}
           <dl class="rows"><div><dt>Name</dt><dd class="nmrow"><b style="font-size:1.125rem">${esc(st.name.trim())}</b><button class="editbtn" id="edit" type="button" aria-label="Edit the name">✎ Edit</button></dd></div><div><dt>Item</dt><dd>${esc(it.label)}</dd></div>
           ${groupsFor(ev, it).map(g => `<div><dt>${esc(g.label)}</dt><dd>${esc(g.choices.find(c => c.id === st.opts[g.id])?.label || '')}</dd></div>`).join('')}
